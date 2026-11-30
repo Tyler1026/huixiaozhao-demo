@@ -129,3 +129,5 @@ test('a delayed file-picker completion cannot upload into a newly selected accou
   c.doUpload();input.files=[{name:'a.txt'}];c.cur='b';input.onchange();assert.equal(timers.length,0);
   c.cur='a';c.doUpload();input.files=[{name:'b.txt'}];input.onchange();assert.equal(timers.length,1);c._authEpoch++;timers[0]();assert.equal(uploads,0);
 });
+
+test('long-term material form groups fields, preserves escaped text and defaults to append',()=>{const h=context(),c=h.c;let modal;c.openModal=(title,body,footer)=>modal={title,body,footer};h.nodes.materialSection={value:'0'};h.nodes.materialTarget={innerHTML:''};let marked='';h.nodes.modalLayer={classList:{add:name=>marked=name}};c.PROJECTS.a.city='<测试市>';c.PROJECTS.a.kb[0].t='很长的资料分区'.repeat(30);const text='原文<不应变成标签>\n第二行&内容';c.openLongTermMaterial('a',text);assert.match(modal.title,/&lt;测试市&gt;/);assert.match(modal.body,/class="material-save-fields"/);assert.equal((modal.body.match(/class="material-save-field"/g)||[]).length,3);assert.ok(modal.body.includes(c.materialEscape(text)));assert.equal(marked,'material-save-layer');assert.match(h.nodes.materialTarget.innerHTML,/option value="-1">追加/);});

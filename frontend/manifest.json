@@ -1,6 +1,6 @@
 {
   "index.html": {
-    "sha256": "176b4570724ed26136625959e9e1f9f2ea9a745a0ef665eeb20c1fd6e522638a",
+    "sha256": "e25584037112fce60fc72efbc95877ad046d02674ab45a90ab10841dbd14a5ef",
     "parts": [
       "frontend/index/markup-01.html",
       "frontend/index/style-01.css",
@@ -15,6 +15,7 @@
       "frontend/index/kb-detail-brand.css",
       "frontend/index/kb-progress.css",
       "frontend/index/full-skin.css",
+      "frontend/shared/material-save.css",
       "frontend/index/markup-02.html",
       "frontend/index/brand-icons.js",
       "frontend/index/brand-assets.js",
@@ -66,7 +67,7 @@
     ]
   },
   "ops.html": {
-    "sha256": "0493ca263ab442b3f4aa3951d24f6e57ac9e967158fa1033dd3041078e5e3897",
+    "sha256": "9b657b8ae1c135e439af0101e2424cf63303137695173dba0ba2b4eaec8f99fe",
     "parts": [
       "frontend/ops/markup-01.html",
       "frontend/ops/style-01.css",
@@ -75,6 +76,7 @@
       "frontend/ops/brand.css",
       "frontend/ops/full-skin.css",
       "frontend/ops/city-profile.css",
+      "frontend/shared/material-save.css",
       "frontend/ops/markup-02.html",
       "frontend/ops/script-01.js",
       "frontend/ops/markup-03.html",

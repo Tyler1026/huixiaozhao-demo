@@ -182,10 +182,36 @@ function materialApplyReceipt(key,record,epoch){
   if(typeof window!=='undefined'){window._serverRestoreSeq=(window._serverRestoreSeq||0)+1;window._serverSyncLock=false;}
   return true;
 }
-async function materialSaveText(key,sectionIndex,effectiveIndex,text){
+function materialComparisonIssue(comparison){
+  // Model wording is evidence to review, never permission to replace a different observation.
+  if(!comparison||['name','fileVal','kbVal','raw'].some(function(k){return typeof comparison[k]!=='string'||!comparison[k].trim()||comparison[k].length>8000;}))return '对照信息不足，请人工核实后另行保存';
+  if(/待确认|待核实|需核实|需人工|存疑|尚未核实|无法核验|不可比|不能判|不构成|无数据冲突|无冲突|不存在.*矛盾|并非不一致|不是不一致|不同年份|跨年|并非.*冲突|不应.*冲突|(?:年份|年度|主体|地区|区域|单位|口径|时期).{0,8}(?:不同|不一致|不明|不详|待|缺失)/.test(comparison.raw))return '年份、主体或统计口径尚未核实，保留原记录';
+  function tokens(text,pattern){return Array.from(new Set(String(text).match(pattern)||[])).sort().join('|');}
+  var name=comparison.name.replace(/GDP/ig,'地区生产总值'),left=comparison.fileVal,right=comparison.kbVal;
+  var patterns=[
+    [/(?:19|20)\d{2}(?=年|年度|\b)/g,'年份'],
+    [/全年|上半年|下半年|\d{1,2}月(?:\d{1,2}日)?|一季度|二季度|三季度|四季度|第一季度|第二季度|第三季度|第四季度|[1-4]季度|截至\d{1,2}月|前\d{1,2}月/g,'统计时期'],
+    [/万元\/人|元\/人|万亿元|亿元|万元|美元|人民币|万人次|万人|人次|万吨|万家|万户|万台|万元\/人|元\/人|平方公里|平方米|亿元|万元|元|吨|家|户|台|%|％/g,'单位'],
+    [/全市|全区|全县|市辖区|财年|自然年|规模以上|规上|全口径|规下|规模以下|常住人口|户籍人口|同比|环比|累计|当期|不变价|现价/g,'统计口径']
+  ];
+  for(var i=0;i<patterns.length;i++){
+    var pattern=patterns[i][0],a=tokens(left,pattern)||tokens(name,pattern),b=tokens(right,pattern)||tokens(name,pattern);
+    a=a.replace(/规上/g,'规模以上').replace(/规下/g,'规模以下').replace(/％/g,'%');b=b.replace(/规上/g,'规模以上').replace(/规下/g,'规模以下').replace(/％/g,'%');
+    var expected=tokens(name,pattern).replace(/规上/g,'规模以上').replace(/规下/g,'规模以下').replace(/％/g,'%');
+    if(a!==b||expected&&a!==expected||i===0&&a.indexOf('|')>=0)return patterns[i][1]+'不同或信息不全，请分别保留并核实';
+  }
+  // Explicit region/company names must agree; bare values inherit the indicator's subject.
+  var subject=/[\u4e00-\u9fff]{2,12}?(?:省|市|县|区)|[\u4e00-\u9fffA-Za-z]{2,24}(?:有限公司|集团公司)/g;
+  function subjects(text){return tokens(text.replace(/(?:19|20)\d{2}年|地区生产总值|实现|完成|位于|来自|全市|全区|全县/g,''),subject);}
+  var a=subjects(left)||subjects(name),b=subjects(right)||subjects(name);
+  if(a&&b&&a!==b)return '主体或地区不同，请分别保留并核实';
+  return '';
+}
+async function materialSaveText(key,sectionIndex,effectiveIndex,text,comparison){
   text=String(text||'').trim();if(!text)throw new Error('内容不能为空');
   var project=PROJECTS[key],epoch=typeof _authEpoch==='number'?_authEpoch:0;
   var body=materialEditBody(key,sectionIndex,effectiveIndex,text);
+  if(comparison){var issue=materialComparisonIssue(comparison);if(issue)throw new Error(issue);body.verificationComparison=comparison;}
   if(effectiveIndex===null){
     var duplicate=materialEffectiveKnown(project,sectionIndex,key).find(function(item){return item&&item._kbEditId&&item.text===text;});
     if(duplicate)return materialEditRecord(key,duplicate);
@@ -220,12 +246,13 @@ function materialResetSession(){
 function openLongTermMaterial(key,text){
   var project=PROJECTS[key];if(!project||!Array.isArray(project.kb)||!project.kb.length){toast('请先建立资料分区');return;}
   MATERIAL_DRAFT={key:key,epoch:typeof _authEpoch==='number'?_authEpoch:0,busy:false};
-  openModal('保存为长期材料 · '+project.city,
-    '<p>以下内容来自你的输入。保存后可在新会话中检索，内容仍需核验。请选择追加资料，或明确纠正其中一条。</p>'+
-    '<label for="materialSection">资料分区</label><select id="materialSection" onchange="materialRefreshTargets()">'+project.kb.map(function(section,index){return '<option value="'+index+'">'+materialEscape(section.t)+'</option>';}).join('')+'</select>'+
-    '<label for="materialTarget">保存方式</label><select id="materialTarget"></select>'+
-    '<label for="materialText">确认保存的原文</label><textarea id="materialText" rows="8" style="width:100%;box-sizing:border-box">'+materialEscape(text)+'</textarea><p id="materialSaveError" role="alert"></p>',
+  openModal('保存为长期材料 · '+materialEscape(project.city),
+    '<div id="materialSaveForm"><p>保存后可在新会话中检索，内容仍需核验。新年份、新主体或不同统计口径的数据，请追加保存；纠正原记录前，请确认属于同一数据项。</p>'+
+    '<div class="material-save-fields"><div class="material-save-field"><label for="materialSection">资料分区</label><select id="materialSection" onchange="materialRefreshTargets()">'+project.kb.map(function(section,index){return '<option value="'+index+'">'+materialEscape(section.t)+'</option>';}).join('')+'</select></div>'+
+    '<div class="material-save-field"><label for="materialTarget">保存方式</label><select id="materialTarget"></select></div></div>'+
+    '<div class="material-save-field"><label for="materialText">确认保存的原文</label><textarea id="materialText" rows="6">'+materialEscape(text)+'</textarea></div><p id="materialSaveError" role="alert"></p></div>',
     '<button class="secondary-button" onclick="closeModal()">取消</button><button id="materialSaveButton" class="primary-button" onclick="saveLongTermMaterial()">确认保存到云端</button>');
+  var layer=document.getElementById('modalLayer');if(layer&&layer.classList)layer.classList.add('material-save-layer');
   materialRefreshTargets();
 }
 function materialRefreshTargets(){
