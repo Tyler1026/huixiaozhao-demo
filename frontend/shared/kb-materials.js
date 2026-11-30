@@ -249,17 +249,34 @@ function openLongTermMaterial(key,text){
   openModal('保存为长期材料 · '+materialEscape(project.city),
     '<div id="materialSaveForm"><p>保存后可在新会话中检索，内容仍需核验。新年份、新主体或不同统计口径的数据，请追加保存；纠正原记录前，请确认属于同一数据项。</p>'+
     '<div class="material-save-fields"><div class="material-save-field"><label for="materialSection">资料分区</label><select id="materialSection" onchange="materialRefreshTargets()">'+project.kb.map(function(section,index){return '<option value="'+index+'">'+materialEscape(section.t)+'</option>';}).join('')+'</select></div>'+
-    '<div class="material-save-field"><label for="materialTarget">保存方式</label><select id="materialTarget"></select></div></div>'+
+    '<div class="material-save-field"><span id="materialTargetFieldLabel" class="material-save-label">保存方式</span><input type="hidden" id="materialTarget" value="-1">'+
+    '<details id="materialTargetPicker" ontoggle="if(this.open)this.scrollIntoView({block:\'nearest\'})"><summary id="materialTargetSummary" aria-labelledby="materialTargetFieldLabel materialTargetLabel"><span id="materialTargetLabel">追加为独立补充材料</span><span aria-hidden="true">⌄</span></summary>'+
+    '<fieldset id="materialTargetOptions" aria-label="选择保存方式"></fieldset></details></div></div>'+
+    '<section id="materialTargetPreview" hidden aria-live="polite"><strong>将纠正的原记录</strong><p id="materialTargetPreviewText"></p></section>'+
     '<div class="material-save-field"><label for="materialText">确认保存的原文</label><textarea id="materialText" rows="6">'+materialEscape(text)+'</textarea></div><p id="materialSaveError" role="alert"></p></div>',
     '<button class="secondary-button" onclick="closeModal()">取消</button><button id="materialSaveButton" class="primary-button" onclick="saveLongTermMaterial()">确认保存到云端</button>');
   var layer=document.getElementById('modalLayer');if(layer&&layer.classList)layer.classList.add('material-save-layer');
   materialRefreshTargets();
 }
 function materialRefreshTargets(){
-  var draft=MATERIAL_DRAFT,sectionNode=document.getElementById('materialSection'),target=document.getElementById('materialTarget');if(!draft||!sectionNode||!target)return;
+  var draft=MATERIAL_DRAFT,sectionNode=document.getElementById('materialSection'),target=document.getElementById('materialTarget'),options=document.getElementById('materialTargetOptions');if(!draft||!sectionNode||!target||!options)return;
   var index=Number(sectionNode.value),project=PROJECTS[draft.key];
   draft.sectionIndex=index;draft.items=materialEffectiveKnown(project,index,draft.key);
-  target.innerHTML='<option value="-1">追加为独立补充材料</option>'+draft.items.map(function(item,i){var text=item&&typeof item==='object'?item.text:item;return '<option value="'+i+'"'+(item&&item._kbEditStatus==='needs_review'?' disabled':'')+'>'+(item&&item._kbEditStatus==='needs_review'?'旧修订（请另选当前原文）：':'纠正：')+materialEscape(String(text||'').slice(0,90))+'</option>';}).join('');
+  options.innerHTML='<label class="material-target-option"><input type="radio" name="materialTargetChoice" value="-1" checked onchange="materialSelectTarget(this.value)"><span>追加为独立补充材料<small>保留已有记录，单独保存这次输入。</small></span></label>'+draft.items.map(function(item,i){var text=item&&typeof item==='object'?item.text:item,disabled=item&&item._kbEditStatus==='needs_review';return '<label class="material-target-option'+(disabled?' is-disabled':'')+'"><input type="radio" name="materialTargetChoice" value="'+i+'"'+(disabled?' disabled':'')+' onchange="materialSelectTarget(this.value)"><span>'+(disabled?'旧修订待复核（请另选当前原文）':'纠正第 '+(i+1)+' 条原记录')+'<small>'+materialEscape(String(text||''))+'</small></span></label>';}).join('');
+  materialSelectTarget(-1,false);
+}
+function materialSelectTarget(value,closePicker){
+  var draft=MATERIAL_DRAFT,index=Number(value);if(!draft||draft.busy||!Number.isInteger(index)||index< -1||index>=draft.items.length)return false;
+  if(index>=0&&draft.items[index]&&draft.items[index]._kbEditStatus==='needs_review')return false;
+  var target=document.getElementById('materialTarget'),label=document.getElementById('materialTargetLabel'),preview=document.getElementById('materialTargetPreview'),text=document.getElementById('materialTargetPreviewText'),picker=document.getElementById('materialTargetPicker');
+  if(!target)return false;target.value=String(index);
+  if(label)label.textContent=index<0?'追加为独立补充材料':'纠正第 '+(index+1)+' 条原记录';
+  if(preview)preview.hidden=index<0;
+  var item=index>=0?draft.items[index]:null;
+  if(text)text.textContent=index<0?'':String(item&&typeof item==='object'?item.text:item||'');
+  if(picker)picker.open=false;
+  if(closePicker!==false){var summary=document.getElementById('materialTargetSummary');if(summary&&summary.focus)summary.focus();}
+  return true;
 }
 async function saveLongTermMaterial(){
   var draft=MATERIAL_DRAFT;if(!draft||draft.busy)return;
@@ -268,6 +285,7 @@ async function saveLongTermMaterial(){
     if(draft.epoch!==(typeof _authEpoch==='number'?_authEpoch:0))throw new Error('登录状态已变化，请重新打开保存。');
     var target=Number(document.getElementById('materialTarget').value),text=document.getElementById('materialText').value;
     var current=materialEffectiveKnown(PROJECTS[draft.key],draft.sectionIndex,draft.key);
+    if(!Number.isInteger(target)||target< -1||target>=current.length||target>=0&&current[target]&&current[target]._kbEditStatus==='needs_review')throw new Error('请选择一条可纠正的当前原记录，或追加为独立补充材料。');
     if(target>=0&&!materialValueEqual(current[target],draft.items[target]))throw new Error('该资料已更新，请重新打开后再纠正。');
     draft.busy=true;if(button)button.disabled=true;
     await materialSaveText(draft.key,draft.sectionIndex,target<0?null:target,text);
