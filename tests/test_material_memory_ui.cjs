@@ -130,4 +130,41 @@ test('a delayed file-picker completion cannot upload into a newly selected accou
   c.cur='a';c.doUpload();input.files=[{name:'b.txt'}];input.onchange();assert.equal(timers.length,1);c._authEpoch++;timers[0]();assert.equal(uploads,0);
 });
 
-test('long-term material form groups fields, preserves escaped text and defaults to append',()=>{const h=context(),c=h.c;let modal;c.openModal=(title,body,footer)=>modal={title,body,footer};h.nodes.materialSection={value:'0'};h.nodes.materialTarget={innerHTML:''};let marked='';h.nodes.modalLayer={classList:{add:name=>marked=name}};c.PROJECTS.a.city='<测试市>';c.PROJECTS.a.kb[0].t='很长的资料分区'.repeat(30);const text='原文<不应变成标签>\n第二行&内容';c.openLongTermMaterial('a',text);assert.match(modal.title,/&lt;测试市&gt;/);assert.match(modal.body,/class="material-save-fields"/);assert.equal((modal.body.match(/class="material-save-field"/g)||[]).length,3);assert.ok(modal.body.includes(c.materialEscape(text)));assert.equal(marked,'material-save-layer');assert.match(h.nodes.materialTarget.innerHTML,/option value="-1">追加/);});
+function materialModalHarness(){
+  const h=context(),c=h.c;
+  c.openModal=(title,body,footer)=>h.modal={title,body,footer};
+  for(const id of ['materialTargetOptions','materialTargetLabel','materialTargetPreviewText','materialTargetPreview','materialTargetPicker','materialTargetSummary','materialText','materialSaveError','materialSaveButton'])h.nodes[id]={innerHTML:'',textContent:'',value:'',hidden:false,open:false,focus(){this.focused=true;}};
+  h.nodes.materialSection={value:'0'};h.nodes.materialTarget={value:'-1'};
+  h.nodes.modalLayer={classList:{add:name=>h.marked=name}};
+  return h;
+}
+test('long-term material picker wraps full original options and safely preserves input',()=>{
+  const h=materialModalHarness(),c=h.c;c.PROJECTS.a.city='<测试市>';
+  const long='很长的原记录内容'.repeat(80)+'原文末尾842<必须完整显示>';
+  c.PROJECTS.a.kb[0].known=[long,{text:'旧修订原文',_kbEditStatus:'needs_review'}];
+  c.PROJECTS.a.kb[0].t='很长的资料分区'.repeat(30);const text='用户原文<不应变成标签>\n第二行&内容';c.openLongTermMaterial('a',text);
+  assert.match(h.modal.title,/&lt;测试市&gt;/);assert.match(h.modal.body,/class="material-save-fields"/);
+  assert.equal((h.modal.body.match(/class="material-save-field"/g)||[]).length,3);
+  assert.ok(h.modal.body.includes(c.materialEscape(text)));assert.equal(h.marked,'material-save-layer');
+  assert.doesNotMatch(h.modal.body,/<select id="materialTarget"/);
+  assert.ok(h.nodes.materialTargetOptions.innerHTML.includes(c.materialEscape(long)));
+  assert.match(h.nodes.materialTargetOptions.innerHTML,/value="1" disabled/);
+  assert.equal(h.nodes.materialTarget.value,'-1');assert.equal(h.nodes.materialTargetPreview.hidden,true);
+  assert.equal(c.materialSelectTarget(0),true);assert.equal(h.nodes.materialTargetPreviewText.textContent,long);
+  assert.equal(h.nodes.materialTargetLabel.textContent,'纠正第 1 条原记录');assert.equal(h.nodes.materialTargetPreview.hidden,false);
+  for(const invalid of [1,-2,2,0.5,'oops'])assert.equal(c.materialSelectTarget(invalid),false);
+  assert.equal(h.nodes.materialTarget.value,'0');
+  c.PROJECTS.a.kb.push({t:'政策',known:[]});h.nodes.materialSection.value='1';c.materialRefreshTargets();
+  assert.equal(h.nodes.materialTarget.value,'-1');assert.equal(h.nodes.materialTargetPreviewText.textContent,'');assert.equal(h.nodes.materialTargetPreview.hidden,true);
+});
+test('picker saves the selected original index and never submits the displayed label',async()=>{
+  const h=materialModalHarness(),c=h.c;c.PROJECTS.a.kb[0].known=['第一条原文','第二条原文'];c.openLongTermMaterial('a','新输入');
+  c.materialSelectTarget(1);h.nodes.materialText.value='人工核实的第二条修订';let saved;c.materialSaveText=async(...args)=>{saved=args;};
+  await c.saveLongTermMaterial();assert.deepEqual(saved,['a',0,1,'人工核实的第二条修订']);
+});
+test('changed or invalid target cannot be saved from the picker',async()=>{
+  for(const kind of ['changed source','invalid index']){const h=materialModalHarness(),c=h.c;c.openLongTermMaterial('a','新输入');c.materialSelectTarget(0);h.nodes.materialText.value='修订';let writes=0;c.materialSaveText=async()=>writes++;
+    if(kind==='changed source')c.PROJECTS.a.kb[0].known[0]='后来更新的原文';else h.nodes.materialTarget.value='999';
+    await c.saveLongTermMaterial();assert.equal(writes,0);assert.ok(h.nodes.materialSaveError.textContent);
+  }
+});
