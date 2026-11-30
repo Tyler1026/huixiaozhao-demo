@@ -133,8 +133,9 @@ test('a delayed file-picker completion cannot upload into a newly selected accou
 function materialModalHarness(){
   const h=context(),c=h.c;
   c.openModal=(title,body,footer)=>h.modal={title,body,footer};
-  for(const id of ['materialTargetOptions','materialTargetLabel','materialTargetPreviewText','materialTargetPreview','materialTargetPicker','materialTargetSummary','materialText','materialSaveError','materialSaveButton'])h.nodes[id]={innerHTML:'',textContent:'',value:'',hidden:false,open:false,focus(){this.focused=true;}};
+  for(const id of ['materialTargetSearch','materialTargetPanel','materialTargetCount','materialTargetEmpty','materialTargetOptions','materialTargetLabel','materialTargetPreviewText','materialTargetPreview','materialTargetPicker','materialTargetSummary','materialText','materialSaveError','materialSaveButton'])h.nodes[id]={innerHTML:'',textContent:'',value:'',hidden:false,open:false,focus(){this.focused=true;}};
   h.nodes.materialSection={value:'0'};h.nodes.materialTarget={value:'-1'};
+  h.nodes.materialTargetOptions.querySelectorAll=()=>{if(h.searchItems!==c.MATERIAL_DRAFT.items){h.searchItems=c.MATERIAL_DRAFT.items;h.searchRows=[-1,...h.searchItems.map((_,i)=>i)].map(index=>({hidden:false,getAttribute:()=>String(index)}));}return h.searchRows;};
   h.nodes.modalLayer={classList:{add:name=>h.marked=name}};
   return h;
 }
@@ -167,4 +168,19 @@ test('changed or invalid target cannot be saved from the picker',async()=>{
     if(kind==='changed source')c.PROJECTS.a.kb[0].known[0]='后来更新的原文';else h.nodes.materialTarget.value='999';
     await c.saveLongTermMaterial();assert.equal(writes,0);assert.ok(h.nodes.materialSaveError.textContent);
   }
+});
+
+test('material search filters literally by all keywords or ordinal without changing the selected target',()=>{
+  const h=materialModalHarness(),c=h.c;c.PROJECTS.a.kb[0].known=['苏州铜互连电镀液客户核实','南京电镀设备','苏州半导体客户验证','GDP 2024年27627亿元','原文末尾'+('长原文'.repeat(100))+'独有尾词842',{text:'苏州旧修订',_kbEditStatus:'needs_review'}];c.openLongTermMaterial('a','新输入');
+  const visible=()=>h.searchRows.filter(x=>!x.hidden).map(x=>Number(x.getAttribute()));
+  const query=value=>{h.nodes.materialTargetSearch.value=value;c.materialFilterTargets();};
+  query('苏州 客户');assert.deepEqual(visible(),[-1,0,2]);assert.match(h.nodes.materialTargetCount.textContent,/2 \/ 6/);assert.equal(h.nodes.materialTarget.value,'-1');
+  query('#５');assert.deepEqual(visible(),[-1,4]);query('第 5 条');assert.deepEqual(visible(),[-1,4]);
+  query('独有尾词842');assert.deepEqual(visible(),[-1,4]);query('gdp');assert.deepEqual(visible(),[-1,3]);
+  c.materialSelectTarget(4);query('不存在.*<img>');assert.deepEqual(visible(),[-1]);assert.equal(h.nodes.materialTargetEmpty.hidden,false);assert.equal(h.nodes.materialTarget.value,'4');assert.match(h.nodes.materialTargetCount.textContent,/已选第 5 条不匹配/);assert.equal(h.nodes.materialTargetPreviewText.textContent,c.PROJECTS.a.kb[0].known[4]);
+  c.materialClearTargetSearch();assert.equal(h.nodes.materialTargetSearch.value,'');assert.equal(visible().length,7);assert.equal(h.nodes.materialTarget.value,'4');assert.equal(h.nodes.materialTargetEmpty.hidden,true);
+  c.PROJECTS.a.kb.push({t:'政策',known:[]});h.nodes.materialTargetSearch.value='苏州';h.nodes.materialSection.value='1';c.materialRefreshTargets();assert.equal(h.nodes.materialTargetSearch.value,'');assert.equal(h.nodes.materialTarget.value,'-1');assert.deepEqual(visible(),[-1]);assert.match(h.nodes.materialTargetEmpty.textContent,/暂无原记录/);
+});
+test('search results keep the original index when saving a filtered record',async()=>{
+  const h=materialModalHarness(),c=h.c;c.PROJECTS.a.kb[0].known=['第一条原文','第二条原文','铜互连目标原文','第四条原文'];c.openLongTermMaterial('a','新输入');h.nodes.materialTargetSearch.value='铜互连';c.materialFilterTargets();assert.deepEqual(h.searchRows.filter(x=>!x.hidden).map(x=>Number(x.getAttribute())),[-1,2]);c.materialSelectTarget(2);h.nodes.materialText.value='人工核实后的铜互连修订';let saved;c.materialSaveText=async(...args)=>{saved=args;};await c.saveLongTermMaterial();assert.deepEqual(saved,['a',0,2,'人工核实后的铜互连修订']);
 });
