@@ -2637,7 +2637,8 @@ function parseVerifyDetail(accText){
     var saysConsistent=/记录一致|数值一致|完全一致|→\s*一致|与智库一致/.test(t);
     var saysPending=/待确认|待核实|需核实|需人工|存疑|口径待|年份待|尚未核实/.test(t);
     var b;
-    if(saysConflict) b='conflict';
+    if(saysPending) b='newadd';
+    else if(saysConflict) b='conflict';
     else if(saysNewAdd) b='newadd';
     else if(saysConsistent && !saysPending) b='consistent';
     else if(saysPending) b='newadd';
@@ -2648,12 +2649,15 @@ function parseVerifyDetail(accText){
     // 供确认面板用：指标名 / 文件值 / 智库值
     var nm=(/^([^：:]+)[：:]/.exec(body)||[])[1];
     var vm=/[：:]\s*文件[写说记载]*\s*([^，,→]+)[，,→].*?智库[记录已有]*\s*([^，,→\n]+)/.exec(t);
-    out.rows.push({
+    var row={
       lineIdx:li, raw:t, body:body, bucket:b,
       name:(nm?nm.trim():''),
       fileVal:(vm?vm[1].replace(/\*\*/g,'').trim():''),
       kbVal:(vm?vm[2].replace(/\*\*/g,'').trim():'')
-    });
+    };
+    var issue=b==='conflict'?materialComparisonIssue(row):'';
+    if(issue){b='newadd';row.bucket=b;row.reviewReason=issue;row.body+='（'+issue+'；可作为补充材料保存）';}
+    out.rows.push(row);
     out[b]++;
   });
   return out;
@@ -2820,8 +2824,11 @@ function kbConfirmOverwrite(){
     }
     if(!fileVal) return;
     var indicatorName=r.name||'数据项';
+    var comparison={name:indicatorName,fileVal:fileVal,kbVal:kbVal,raw:line};
+    var comparisonIssue=materialComparisonIssue(comparison);
     var binding=window._lastVerifyBinding;
     var quote=kbVal.replace(/^\s*\[|\]\s*$/g,'').trim();
+    comparison.kbVal=quote;
     var metric=indicatorName.replace(/[\[\]\s\d年（）()]/g,'').replace(/GDP/ig,'地区生产总值');
     var valid=binding&&binding.key===cur&&binding.epoch===originalUploadEpoch();
     var matches=valid?binding.baseline.filter(function(item){
@@ -2829,8 +2836,10 @@ function kbConfirmOverwrite(){
       return quote.length>=8&&metric.length>=2&&canonical.indexOf(metric)>=0&&item.text.indexOf(quote)>=0;
     }):[];
     var match=matches.length===1?matches[0]:null;
+    if(match)comparisonIssue=comparisonIssue||materialComparisonIssue(Object.assign({},comparison,{kbVal:match.text}));
     conflicts.push({idx:match?match.index:-1,sectionIndex:match?match.sectionIndex:kbIdx,
-      sectionTitle:match?match.sectionTitle:null,full:match?match.text:null,unlocated:!match,
+      sectionTitle:match?match.sectionTitle:null,full:match?match.text:null,unlocated:!match||!!comparisonIssue,
+      comparison:comparison,reviewReason:comparisonIssue,
       old:match?quote:'尚未定位到唯一原记录。模型对照值：'+kbVal,
       new:indicatorName+'：'+fileVal});
   });
@@ -3060,6 +3069,7 @@ function showConflictPanel(kbIdx, conflicts){
             '<div style="font-size:12px;font-weight:650;color:#475569">冲突 '+(ci+1)+'</div>'+
             '<div id="conflict-status-'+ci+'" style="margin-left:auto;font-size:11px;font-weight:600;color:#cbd5e1">未确认</div>'+
           '</div>'+
+          (c.reviewReason?'<p style="color:#9a6700;font-size:12px;line-height:1.6;margin:0 0 10px">'+kbEscape(c.reviewReason)+'。可将新数据作为补充材料单独保存。</p>':'')+
           '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:10px">'+
             '<div style="padding:12px;background:#fff5f5;border:1.5px solid #fecaca;border-radius:8px" id="conflict-old-'+ci+'">'+
               '<div style="font-size:11px;font-weight:600;color:#ef4444;margin-bottom:6px">智库现有数据</div>'+
@@ -3069,7 +3079,7 @@ function showConflictPanel(kbIdx, conflicts){
             '<div style="padding:12px;background:#EEF3FF;border:1.5px solid #B3C4E8;border-radius:8px" id="conflict-new-'+ci+'">'+
               '<div style="font-size:11px;font-weight:600;color:#1C43B5;margin-bottom:6px">新材料数据</div>'+
               '<div style="font-size:13px;color:#1e293b;line-height:1.7;margin-bottom:10px">'+newHighlighted+'</div>'+
-              '<button '+(c.unlocated?'disabled title="未定位到唯一原记录，请在资料板块人工修订" ':'')+'onclick="resolveConflict('+kbIdx+','+ci+',\'new\')" style="width:100%;padding:8px;background:#2D5BE3;border:none;border-radius:7px;font-size:12px;font-weight:600;color:#fff;cursor:pointer">采用新数据</button>'+
+              '<button '+(c.unlocated?'disabled title="尚不能覆盖，请先核实原记录、年份与口径" ':'')+'onclick="resolveConflict('+kbIdx+','+ci+',\'new\')" style="width:100%;padding:8px;background:#2D5BE3;border:none;border-radius:7px;font-size:12px;font-weight:600;color:#fff;cursor:pointer">采用新数据</button>'+
             '</div>'+
           '</div>'+
         '</div>';
@@ -3084,8 +3094,9 @@ function showConflictPanel(kbIdx, conflicts){
 }
 
 /* 单条冲突确认 */
-async function kbSaveConflict(index,conflict){
+async function kbSaveConflict(index,conflict,validateOnly){
   var pending=window._pendingConflicts,key=pending.key||cur;
+  if(conflict.reviewReason)throw new Error(conflict.reviewReason);
   if(conflict.unlocated||conflict.idx<0)throw new Error('未定位到唯一原记录，请在资料板块人工核实修订。');
   if(conflict.sectionIndex!==undefined)index=conflict.sectionIndex;
   if(key!==cur||(pending.epoch!==undefined&&pending.epoch!==originalUploadEpoch()))throw new Error('工作区已变化，请重新校验材料。');
@@ -3097,7 +3108,10 @@ async function kbSaveConflict(index,conflict){
     if(!conflict.old||full.indexOf(conflict.old)<0)throw new Error('原资料已变化，请重新校验，避免覆盖新的修订。');
     text=full.replace(conflict.old,conflict.new);
   }
-  return materialSaveText(key,index,conflict.idx>=0?conflict.idx:null,text);
+  var issue=materialComparisonIssue(conflict.comparison)||materialComparisonIssue(Object.assign({},conflict.comparison,{kbVal:full}));if(issue)throw new Error(issue);
+  if(conflict.old!==conflict.comparison.kbVal||conflict.new!==conflict.comparison.name+'：'+conflict.comparison.fileVal)throw new Error('对照内容已变化，请重新校验。');
+  if(validateOnly)return;
+  return materialSaveText(key,index,conflict.idx>=0?conflict.idx:null,text,conflict.comparison);
 }
 async function resolveConflict(kbIdx,conflictIdx,choice){
   var pending=window._pendingConflicts,conflict=pending&&pending.conflicts[conflictIdx];if(!conflict||conflict.saving||conflict.resolved)return;
@@ -3114,6 +3128,7 @@ async function resolveAllConflicts(choice){
   var pending=window._pendingConflicts;if(!pending||pending.saving)return;pending.saving=true;
   try{
     if(choice==='new'&&pending.conflicts.some(function(c){return !c.resolved&&(c.unlocated||c.idx<0);}))throw new Error('存在未定位原记录的差异，请先人工核实。');
+    if(choice==='new')for(var check=0;check<pending.conflicts.length;check++){if(!pending.conflicts[check].resolved)await kbSaveConflict(pending.kbIdx,pending.conflicts[check],true);}
     for(var i=0;i<pending.conflicts.length;i++){
       var conflict=pending.conflicts[i];if(conflict.resolved)continue;
       if(choice==='new')await kbSaveConflict(pending.kbIdx,conflict);

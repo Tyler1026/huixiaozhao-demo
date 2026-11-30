@@ -9,6 +9,7 @@ import uuid
 from .access_control import allowed_project_keys
 from .auth import AuthError, require_session
 from .auth_routes import check_origin, error_response, respond
+from .verification_comparison import comparison_issue
 
 
 MAX_REQUEST_BYTES = 1024 * 1024
@@ -191,7 +192,7 @@ def effective_known(state, key, section_index):
 def save_edit(body, state, principal, *, now_ms=None):
     """Validate a CAS edit against locked state, then change only KB_EDITS."""
     if (not isinstance(body, dict) or not _FIELDS <= set(body)
-            or set(body) - (_FIELDS | {'text', 'action'})):
+            or set(body) - (_FIELDS | {'text', 'action', 'verificationComparison'})):
         _fail(400, 'invalid_input', '修改资料的请求格式不正确')
     action = body.get('action', 'save')
     if action not in ('save', 'delete'):
@@ -208,6 +209,10 @@ def save_edit(body, state, principal, *, now_ms=None):
         _fail(403, 'workspace_forbidden', '没有该工作区的访问权限')
     if not _same(body['resetGen'], state.get('RESET_GEN')):
         _fail(409, 'stale_generation', '数据已重置，请刷新后重试')
+    if 'verificationComparison' in body:
+        issue = comparison_issue(body['verificationComparison'])
+        if issue or action != 'save' or body['sourceIndex'] is None:
+            _fail(409, 'comparison_not_comparable', issue or '校验修订必须对应一条原记录')
     if action == 'delete':
         # Restoring/hiding a retained correction must remain possible after a
         # monthly publication has replaced or removed its original section.
@@ -269,6 +274,18 @@ def save_edit(body, state, principal, *, now_ms=None):
                 or source_index is not None and previous['sectionIndex'] != index):
             _fail(409, 'edit_conflict', '修订所对应的资料已变化，请重新打开')
         revision = previous['revision'] + 1
+    if 'verificationComparison' in body:
+        comparison = body['verificationComparison']
+        original = previous['text'] if previous and not previous.get('deleted') else source_item
+        original = original.get('text', '') if isinstance(original, dict) else original
+        issue = comparison_issue(dict(comparison, kbVal=original))
+        if issue:
+            _fail(409, 'comparison_not_comparable', issue)
+        quote = comparison['kbVal']
+        replacement = comparison['name'] + '：' + comparison['fileVal']
+        if (not isinstance(original, str) or len(quote) < 8 or original.count(quote) != 1
+                or body['text'].strip() != original.replace(quote, replacement, 1).strip()):
+            _fail(409, 'comparison_source_changed', '对照内容与原记录不符，请重新校验')
     stamp = int(time.time() * 1000) if now_ms is None else now_ms
     if type(stamp) is not int or stamp < 0:
         _fail(503, 'storage_unavailable', '资料修订暂不可用，请稍后重试')

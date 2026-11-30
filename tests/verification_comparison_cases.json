@@ -1,0 +1,16 @@
+[
+  {"label":"same observation", "name":"2024年地区生产总值", "fileVal":"2024年苏州市27627.0亿元", "kbVal":"2024年苏州市26727.0亿元", "allowed":true},
+  {"label":"bare value inherits explicit indicator year", "name":"2024年地区生产总值", "fileVal":"27627.0亿元", "kbVal":"2024年苏州市26727.0亿元", "allowed":true},
+  {"label":"different years", "name":"2024年地区生产总值", "fileVal":"27627.0亿元", "kbVal":"2023年苏州市26727.0亿元", "allowed":false},
+  {"label":"indicator year contradicts both quoted values", "name":"2024年地区生产总值", "fileVal":"2023年27627.0亿元", "kbVal":"2023年26727.0亿元", "allowed":false},
+  {"label":"different cities", "name":"2024年地区生产总值", "fileVal":"2024年南京市27627.0亿元", "kbVal":"2024年苏州市26727.0亿元", "allowed":false},
+  {"label":"different companies", "name":"2024年营业收入", "fileVal":"2024年甲乙有限公司20亿元", "kbVal":"2024年丙丁有限公司10亿元", "allowed":false},
+  {"label":"different units", "name":"2024年地区生产总值", "fileVal":"27627.0万元", "kbVal":"2024年苏州市26727.0亿元", "allowed":false},
+  {"label":"different population definitions", "name":"2024年人口", "fileVal":"常住人口100万人", "kbVal":"2024年户籍人口90万人", "allowed":false},
+  {"label":"different industrial scope", "name":"2024年工业产值", "fileVal":"规模以上100亿元", "kbVal":"2024年全口径90亿元", "allowed":false},
+  {"label":"different periods", "name":"2024年地区生产总值", "fileVal":"上半年100亿元", "kbVal":"2024年全年90亿元", "allowed":false},
+  {"label":"different months", "name":"2024年工业产值", "fileVal":"6月100亿元", "kbVal":"2024年12月90亿元", "allowed":false},
+  {"label":"incomplete unit", "name":"2024年工业产值", "fileVal":"100", "kbVal":"2024年90亿元", "allowed":false},
+  {"label":"negated conflict", "name":"2024年地区生产总值", "fileVal":"27627.0亿元", "kbVal":"2024年苏州市26727.0亿元", "verdict":"年份不同，不能判为不一致，待确认", "allowed":false},
+  {"label":"negation without pending keyword", "name":"2024年地区生产总值", "fileVal":"27627.0亿元", "kbVal":"2024年苏州市26727.0亿元", "verdict":"并非不一致", "allowed":false}
+]

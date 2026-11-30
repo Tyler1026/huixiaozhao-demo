@@ -1,0 +1,15 @@
+/* Both portals use the same bounded, responsive long-term material form. */
+#modalLayer.material-save-layer .modal{width:760px;max-width:calc(100vw - 32px);max-height:calc(100dvh - 32px);display:flex;flex-direction:column;overflow:hidden}
+#modalLayer.material-save-layer .modal>header,#modalLayer.material-save-layer .modal>footer{flex-shrink:0}
+#modalLayer.material-save-layer .modal>.modal-body{min-width:0;min-height:0;overflow-x:hidden;overflow-y:auto}
+#materialSaveForm{min-width:0;max-width:100%;display:grid;gap:18px}
+#materialSaveForm p{margin:0;overflow-wrap:anywhere}
+#materialSaveForm .material-save-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;min-width:0}
+#materialSaveForm .material-save-field{display:grid;align-content:start;gap:8px;min-width:0}
+#materialSaveForm label{display:block;margin:0;line-height:1.5}
+#materialSaveForm select,#materialSaveForm textarea{display:block;box-sizing:border-box;width:100%;min-width:0;max-width:100%;margin:0}
+#materialSaveForm select{overflow:hidden;text-overflow:ellipsis}
+#materialSaveForm textarea{height:clamp(160px,27vh,260px);min-height:140px;max-height:40vh;resize:vertical;line-height:1.7}
+#materialSaveError:empty{display:none}
+#materialSaveError{color:#b42318}
+@media(max-width:600px){#materialSaveForm .material-save-fields{grid-template-columns:minmax(0,1fr)}#modalLayer.material-save-layer .modal{max-width:calc(100vw - 20px);max-height:calc(100dvh - 20px)}#modalLayer.material-save-layer .modal>.modal-body{padding:18px}#modalLayer.material-save-layer .modal>footer{display:flex;flex-wrap:wrap;gap:10px;padding:14px 18px}#modalLayer.material-save-layer .modal>footer>button{flex:1;min-width:0;margin:0}}
