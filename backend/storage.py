@@ -66,7 +66,7 @@ def _db_snapshot(cur, *, min_interval_seconds=0):
         stamp = int(time.time() * 1000)
         condition, values = '', [stamp]
         if min_interval_seconds:
-            condition = ' AND NOT EXISTS (SELECT 1 FROM sync_history WHERE ts >= %s)'
+            condition = ' AND NOT EXISTS (SELECT 1 FROM sync_history WHERE ts > %s)'
             values.append(stamp - int(min_interval_seconds * 1000))
         cur.execute("INSERT INTO sync_history(ts,data) SELECT "
                     "GREATEST(%s,COALESCE((SELECT max(ts) FROM sync_history),0)+1),data FROM sync_data "
