@@ -385,8 +385,9 @@ def continue_website_report(state, store, request_id, version, actor, *, extra_a
 
 
 class WebsiteQueue:
-    def __init__(self, store, session):
+    def __init__(self, store, session, *, read_session=None):
         self.store, self.session = store, session
+        self.read_session = read_session or session
 
     def _held_engine_city_request(self, request, rows):
         # The website mirror may lag a control transaction. Never let a new
@@ -406,8 +407,9 @@ class WebsiteQueue:
                 return True
         return False
 
-    def _save(self, session, state):
-        if not session.write(json.dumps(state, ensure_ascii=False)):
+    def _save(self, session, state, *, checkpoint=False):
+        write = getattr(session, 'write_checkpoint', session.write) if checkpoint else session.write
+        if not write(json.dumps(state, ensure_ascii=False)):
             raise OSError('website storage unavailable')
 
     def schedule_monthly(self, now=None):
@@ -463,9 +465,10 @@ class WebsiteQueue:
                 self._save(session, state)
         return created
 
-    def ingest(self):
+    def ingest(self, *, schedule_monthly=True):
         """Idempotent queue handoff, never import unfinished legacy artifacts."""
-        self.schedule_monthly()
+        if schedule_monthly:
+            self.schedule_monthly()
         with self.session() as session:
             state = json.loads(session.read())
             changed = False
@@ -515,7 +518,7 @@ class WebsiteQueue:
 
     def mirror(self, *, continue_on_error=False):
         # Heavy artifact reads happen outside the website row lock.
-        with self.session() as session:
+        with self.read_session() as session:
             rows = copy.deepcopy(json.loads(session.read()).get('REPORT_REQUESTS') or [])
         for r in rows:
             try:
@@ -563,6 +566,12 @@ class WebsiteQueue:
                       'b64': base64.b64encode(self.store.artifact(TENANT, rid, name)).decode(),
                       'sha256': next(e['sha256'] for e in job['manifest']['files'] if e['name'] == name)}
                      for name, website_kind, suffix in deliveries]
+        # The engine often returns the same paused/idle progress. Avoid taking
+        # the global workspace write lock when no mirror fields would change.
+        projected = copy.deepcopy(r)
+        self._apply_progress(projected, job, files)
+        if files is None and projected == r:
+            return
         with self.session() as session:
             state = json.loads(session.read())
             target = next((x for x in state.get('REPORT_REQUESTS') or []
@@ -570,38 +579,45 @@ class WebsiteQueue:
             if not target or (target.get('status') == 'cancelled' and job['status'] != 'completed'):
                 return
             before = copy.deepcopy(target)
-            current = job['current'] or {}
-            target.update(done=job['stages_done'], total=job['stages_total'],
-                          filesDone=job['stages_done'], filesTotal=job['stages_total'],
-                          partsDone=job['parts_done'], partsTotal=job['parts_total'],
-                          engineStatus=job['status'], progressAt=job['progress_at'],
-                          failureCode=job['failure_code'], retryAt=current.get('next_at'),
-                          stage=current.get('stage'), attempts=current.get('attempts', 0))
-            policy_view = _execution_policy_view(job)
-            if policy_view is not None:
-                target['executionPolicy'] = policy_view
-            target['step'] = ('研究中断，已保存成果，将自动接续' if job['status'] == 'retry_wait'
-                              else current.get('part') or '报告交付校验')
-            if job['status'] in ('paused', 'pause_requested'):
-                target['retryAt'] = None
-                target['step'] = ('已暂停，成果和累计用量已保留，等待管理员明确继续'
-                                  if job['status'] == 'paused' else '正在暂停，当前步骤正在收尾')
-            if job['progress_at'] is not None:
-                target['progressTs'] = int(job['progress_at'] * 1000)
-            target.pop('deliveryError', None)
-            target.pop('deliveryRetryAt', None)
-            if files:
-                target.update(status='done', files=files)
-                if not target.get('doneTs'):
-                    target['doneTs'] = int(time.time() * 1000)
-            elif job['status'] in ('failed', 'cancelled', 'paused', 'pause_requested', 'draft_ready'):
-                target['status'] = job['status']
-            else:
-                target['status'] = 'running'
+            self._apply_progress(target, job, files)
             if target != before:
-                self._save(session, state)
+                checkpoint = (files is None and before.get('status') == target.get('status')
+                    and (before.get('executionPolicy') or {}).get('version') ==
+                        (target.get('executionPolicy') or {}).get('version'))
+                self._save(session, state, checkpoint=checkpoint)
         if files and wants_publication and not r.get('pushed') and not r.get('publicationSkipped'):
             self.publish(r, job)
+
+    @staticmethod
+    def _apply_progress(target, job, files):
+        current = job['current'] or {}
+        target.update(done=job['stages_done'], total=job['stages_total'],
+                      filesDone=job['stages_done'], filesTotal=job['stages_total'],
+                      partsDone=job['parts_done'], partsTotal=job['parts_total'],
+                      engineStatus=job['status'], progressAt=job['progress_at'],
+                      failureCode=job['failure_code'], retryAt=current.get('next_at'),
+                      stage=current.get('stage'), attempts=current.get('attempts', 0))
+        policy_view = _execution_policy_view(job)
+        if policy_view is not None:
+            target['executionPolicy'] = policy_view
+        target['step'] = ('研究中断，已保存成果，将自动接续' if job['status'] == 'retry_wait'
+                          else current.get('part') or '报告交付校验')
+        if job['status'] in ('paused', 'pause_requested'):
+            target['retryAt'] = None
+            target['step'] = ('已暂停，成果和累计用量已保留，等待管理员明确继续'
+                              if job['status'] == 'paused' else '正在暂停，当前步骤正在收尾')
+        if job['progress_at'] is not None:
+            target['progressTs'] = int(job['progress_at'] * 1000)
+        target.pop('deliveryError', None)
+        target.pop('deliveryRetryAt', None)
+        if files:
+            target.update(status='done', files=files)
+            if not target.get('doneTs'):
+                target['doneTs'] = int(time.time() * 1000)
+        elif job['status'] in ('failed', 'cancelled', 'paused', 'pause_requested', 'draft_ready'):
+            target['status'] = job['status']
+        else:
+            target['status'] = 'running'
 
     def publish(self, request, job):
         """Idempotent, atomic RAG + compact report + receipt publication."""

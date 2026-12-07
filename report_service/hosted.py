@@ -18,6 +18,28 @@ _supervisor_lock = threading.Lock()
 _supervisor_state = None
 
 
+class WorkerPollSchedule:
+    """Back off only idle discovery; active research never sleeps here."""
+    def __init__(self, clock=time.monotonic):
+        self.clock = clock
+        self.next_monthly = 0
+        self.idle_seconds = 2
+
+    def monthly_due(self):
+        return self.clock() >= self.next_monthly
+
+    def monthly_checked(self):
+        self.next_monthly = self.clock() + 60
+
+    def delay(self, had_work):
+        if had_work:
+            self.idle_seconds = 2
+            return 0
+        delay = self.idle_seconds
+        self.idle_seconds = min(30, delay * 2)
+        return delay
+
+
 class _ArgumentsInvalid(ValueError):
     pass
 
@@ -247,8 +269,10 @@ def start_supervisor(environ=None, *, stop=None):
     state['thread'] = thread
     global _supervisor_state
     with _supervisor_lock:
+        if _supervisor_state and _supervisor_state['thread'].is_alive():
+            return _supervisor_state['stop']
         _supervisor_state = state
-    thread.start()
+        thread.start()
     return stop
 
 
@@ -312,7 +336,8 @@ def main(argv=None):
     provider = FullLiveProvider.from_env(env)
     scratch = os.path.realpath(env.get('HXZ_ARTIFACT_SCRATCH', '/tmp/hxz-full-artifacts'))
     store = PostgresFullStore(env['DATABASE_URL'], artifact_root=scratch)
-    queue = WebsiteQueue(store, postgres_session)
+    queue = WebsiteQueue(store, postgres_session,
+                         read_session=lambda: postgres_session(read_only=True))
     if args.resume_request:
         from .website_queue import TENANT, report_id, valid_request
         with postgres_session() as session:
@@ -338,10 +363,14 @@ def main(argv=None):
         # Research children independently detect this process disappearing.
         os._exit(71)
     threading.Thread(target=watch_parent, daemon=True).start()
+    schedule = WorkerPollSchedule()
     while True:
         phase = 'ingest'
         try:
-            queue.ingest()
+            monthly_due = schedule.monthly_due()
+            queue.ingest(schedule_monthly=monthly_due)
+            if monthly_due:
+                schedule.monthly_checked()
             phase = 'mirror'
             queue.mirror(continue_on_error=True)
             phase = 'worker'
@@ -353,8 +382,9 @@ def main(argv=None):
                                   job['request_key'], ENGINE))
             if result:
                 print(json.dumps(result, ensure_ascii=False), flush=True)
-            else:
-                time.sleep(2)
+            delay = schedule.delay(bool(result))
+            if delay:
+                time.sleep(delay)
         except Exception as error:
             # Do not log SQL, upstream response bodies or environment values.
             diagnostic = {'report_engine': 'storage_or_delivery_retry',

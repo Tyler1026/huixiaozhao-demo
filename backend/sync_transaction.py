@@ -16,10 +16,11 @@ class SyncWriteConflict(ValueError):
 
 
 class PostgresSession:
-    def __init__(self, connect, snapshot, *, read_only=False):
+    def __init__(self, connect, snapshot, *, read_only=False, checkpoint_snapshot=None):
         self.read_only = read_only
         self.connect = connect
         self.snapshot = snapshot
+        self.checkpoint_snapshot = checkpoint_snapshot or snapshot
         self.connection = self.cursor = None
         self.committed = False
 
@@ -53,13 +54,24 @@ class PostgresSession:
         return self.current
 
     def write(self, value):
+        return self._write(value, self.snapshot)
+
+    def write_checkpoint(self, value):
+        """For verified progress-only updates, never business edits/publication."""
+        return self._write(value, self.checkpoint_snapshot)
+
+    def _write(self, value, snapshot):
         if self.read_only:
             raise RuntimeError('read-only session cannot write')
+        if value == self.current:
+            return True
         try:
-            self.snapshot(self.cursor)
+            if snapshot(self.cursor) is False:
+                raise OSError('snapshot unavailable')
             self.cursor.execute('UPDATE sync_data SET data=%s,updated_at=NOW() WHERE id=1', (value,))
             self.connection.commit()
             self.committed = True
+            self.current = value
             return True
         except Exception as error:
             print('[account-storage] write', type(error).__name__, getattr(error, 'pgcode', None), flush=True)
@@ -83,7 +95,8 @@ def postgres_session(*, read_only=False):
     from . import storage
     def connect():
         return storage.psycopg2.connect(storage.DATABASE_URL, connect_timeout=10)
-    with PostgresSession(connect, storage._db_snapshot, read_only=read_only) as session:
+    with PostgresSession(connect, storage._db_snapshot, read_only=read_only,
+                         checkpoint_snapshot=storage._db_checkpoint_snapshot) as session:
         yield session
 
 
@@ -165,6 +178,8 @@ def file_session(path, snapshot):
             def write(self, value):
                 tmp = None
                 try:
+                    if value == self.read():
+                        return True
                     snapshot()
                     with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=os.path.dirname(os.path.abspath(path)), delete=False) as stream:
                         tmp = stream.name

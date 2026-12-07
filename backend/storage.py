@@ -56,33 +56,56 @@ def _db_get():
 
 SNAPSHOT_KEEP = 30   # 保留最近 N 份写入前快照
 
-def _db_snapshot(cur):
-    """把当前 sync_data 存进 sync_history，并裁剪到最近 SNAPSHOT_KEEP 份。
-    只在数据非空时存，避免空快照占满历史。"""
+def _db_snapshot(cur, *, min_interval_seconds=0):
+    """Copy the pre-write value inside PostgreSQL, without loading it again.
+
+    Only background progress checkpoints may share a five-minute snapshot.
+    Business writes always take their own pre-write recovery point.
+    """
     try:
-        cur.execute("SELECT data FROM sync_data WHERE id=1")
-        row = cur.fetchone()
-        old = row[0] if row else None
-        if not old or len(old) < 50:
-            return
-        cur.execute("INSERT INTO sync_history(ts,data) VALUES(%s,%s) ON CONFLICT(ts) DO NOTHING",
-                    (int(time.time() * 1000), old))
-        cur.execute("DELETE FROM sync_history WHERE ts NOT IN "
-                    "(SELECT ts FROM sync_history ORDER BY ts DESC LIMIT %s)", (SNAPSHOT_KEEP,))
+        stamp = int(time.time() * 1000)
+        condition, values = '', [stamp]
+        if min_interval_seconds:
+            condition = ' AND NOT EXISTS (SELECT 1 FROM sync_history WHERE ts >= %s)'
+            values.append(stamp - int(min_interval_seconds * 1000))
+        cur.execute("INSERT INTO sync_history(ts,data) SELECT "
+                    "GREATEST(%s,COALESCE((SELECT max(ts) FROM sync_history),0)+1),data FROM sync_data "
+                    "WHERE id=1 AND length(data)>=50" + condition +
+                    " ON CONFLICT(ts) DO NOTHING", tuple(values))
+        if cur.rowcount:
+            cur.execute("DELETE FROM sync_history WHERE ts NOT IN "
+                        "(SELECT ts FROM sync_history ORDER BY ts DESC LIMIT %s)", (SNAPSHOT_KEEP,))
+        return True
     except Exception as e:
-        print(f"[db] 快照失败(不阻断写入): {e}")
+        print('[db] snapshot_failed', type(e).__name__, getattr(e, 'pgcode', None), flush=True)
+        return False
+
+
+def _db_checkpoint_snapshot(cur):
+    return _db_snapshot(cur, min_interval_seconds=300)
 
 def _db_set(data_str):
+    conn = cur = None
     try:
         conn = _db_conn(); cur = conn.cursor()
-        _db_snapshot(cur)          # 覆盖前先留一份旧值
+        cur.execute('SELECT id FROM sync_data WHERE id=1 FOR UPDATE')
+        if _db_snapshot(cur) is False:
+            return False
         cur.execute(
             "INSERT INTO sync_data(id,data,updated_at) VALUES(1,%s,NOW()) "
             "ON CONFLICT(id) DO UPDATE SET data=EXCLUDED.data,updated_at=NOW()",
             (data_str,))
-        conn.commit(); cur.close(); conn.close(); return True
+        conn.commit(); return True
     except Exception as e:
-        print(f"[db] 写入失败: {e}"); return False
+        print('[db] write_failed', type(e).__name__, getattr(e, 'pgcode', None), flush=True)
+        return False
+    finally:
+        try:
+            if cur:
+                cur.close()
+        finally:
+            if conn:
+                conn.close()
 
 def _file_snapshot():
     """文件存储模式：写入前把旧 SYNC_PATH 复制为 .bak.<ts>，保留最近 SNAPSHOT_KEEP 份。"""

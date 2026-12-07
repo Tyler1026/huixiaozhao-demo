@@ -3,7 +3,9 @@ import subprocess
 import unittest
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
-NAMES={'_db_conn','_init_db','_db_get','_db_snapshot','_db_set','_file_snapshot'}
+# Snapshot/write changes have behavioral and real PostgreSQL coverage below
+# and in test_runtime_cost.py; unrelated extracted boundaries stay identical.
+NAMES={'_db_conn','_init_db','_db_get','_file_snapshot'}
 class StorageTests(unittest.TestCase):
     def test_storage_functions_preserve_baseline_ast(self):
         from backend import storage
@@ -30,8 +32,9 @@ class StorageTests(unittest.TestCase):
         with patch.object(storage,'_db_conn',return_value=connection):
             self.assertTrue(storage._db_set('{"synthetic":true}'))
         sql=[call.args[0] for call in cursor.execute.call_args_list]
-        self.assertIn('SELECT data',sql[0])
+        self.assertIn('FOR UPDATE',sql[0])
         self.assertIn('INSERT INTO sync_history',sql[1])
+        self.assertIn('),data FROM sync_data',sql[1])
         self.assertIn('DELETE FROM sync_history',sql[2])
         self.assertIn('INSERT INTO sync_data',sql[3])
         connection.commit.assert_called_once()

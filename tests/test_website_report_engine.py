@@ -315,6 +315,8 @@ class WebsiteEngineTests(unittest.TestCase):
                     try:
                         self.assertTrue(checked.wait(timeout=2), 'supervisor did not check configuration')
                         self.assertTrue(state['thread'].is_alive())
+                        self.assertIs(start_supervisor(environment), stop)
+                        self.assertIs(hosted._supervisor_state, state)
                         status = hosted.engine_status(environment)
                         self.assertEqual(status['engine'], 'standalone')
                         self.assertFalse(status['configured'])
