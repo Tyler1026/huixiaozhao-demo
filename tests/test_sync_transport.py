@@ -28,13 +28,18 @@ class SyncTransportTests(unittest.TestCase):
         self.assertLess(len(json.dumps(compact)), len(json.dumps(state)) // 100)
 
     def test_progress_is_small_and_never_contains_body_knowledge_or_files(self):
-        projected = status_view(compact_view(sample()))
+        state = sample()
+        state['REPORT_REQUESTS'][0].update(engineStatus='retry_wait', gapMs=100, pendingIdleMs=20)
+        projected = status_view(compact_view(state))
         text = json.dumps(projected)
         self.assertNotIn('SAVED_REPORT_BODY_MARKER', text)
         self.assertNotIn('saved original', text)
         self.assertNotIn('b64', text)
         self.assertNotIn('PROJECTS', projected)
         self.assertEqual(projected['requests'][0]['done'], 1)
+        self.assertEqual(projected['requests'][0]['engineStatus'], 'retry_wait')
+        self.assertEqual(projected['requests'][0]['gapMs'], 100)
+        self.assertEqual(projected['requests'][0]['pendingIdleMs'], 20)
 
     def test_progress_heartbeat_does_not_invalidate_business_but_edits_do(self):
         state = compact_view(sample())

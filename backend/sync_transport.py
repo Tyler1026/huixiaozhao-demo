@@ -11,7 +11,9 @@ MARKER = '_hxzReportFile'
 PROGRESS_FIELDS = frozenset(('id', 'city', 'province', 'projectKey', 'by', 'ts',
     'mode', 'engine', 'engineReportId', 'scheduledMonth', 'autoPublish', 'status',
     'done', 'total', 'filesDone', 'filesTotal', 'partsDone', 'partsTotal', 'step',
-    'claimTs', 'doneTs', 'progressTs', 'progressAt', 'activeMs', 'failureCode',
+    'claimTs', 'doneTs', 'progressTs', 'progressAt', 'activeMs', 'pendingIdleMs',
+    'stallMs', 'gapMs', 'gapCount', 'etaMin', 'stageCur', 'stageDone', 'stageTotal',
+    'stageName', 'engineStatus', 'failureCode',
     'failReason', 'retryAt', 'stage', 'attempts', 'executionPolicy', 'pushed',
     'pushRequested', 'publicationSkipped', 'deliveryError', 'deliveryRetryAt'))
 STATIC_FIELDS = ('id', 'city', 'province', 'projectKey', 'by', 'ts', 'engine',
