@@ -1,5 +1,6 @@
 /* ===== 每秒轻量刷新：只更新计时文字，不重绘整页 ===== */
 setInterval(function(){
+  if(!_rrAdminReady())return;
   var r=(REPORT_REQUESTS||[]).find(function(x){return x.status==='running';});
   if(!r) return;
   var el=document.getElementById('rrElapsed');

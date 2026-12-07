@@ -69,6 +69,8 @@ function _authReadSync(response){
   return response.json();
 }
 function _authResetView(){
+  if(typeof opsSyncReset==='function')opsSyncReset();
+  window._opsSyncVersion=null;
   if(typeof materialResetSession==='function')materialResetSession();
   if(typeof workspaceSyncReset==='function')workspaceSyncReset();
   PROJECTS={};USER_PROFILES={};CITY_ACCOUNTS={};INVITE_CODES={};REPORT_REQUESTS=[];
@@ -141,14 +143,9 @@ function render(){
   renderOpsV2();
 }
 function opsRefreshData(){
-  if(opsEntImportFiles.pending||opsEntDelete.pending||(typeof WORKSPACE_SYNC!=='undefined'&&WORKSPACE_SYNC.pending))return;
-  if(AUTH&&AUTH.scope==='admin'&&window._opsDataReady)return restoreFromServer(function(ok){
-    if(ok){render._opsLoadError='';renderOpsV2();}
-    else{render._opsRestored=false;render._opsLoadError='unavailable';render();}
-  });
+  return typeof opsSyncPoll==='function'?opsSyncPoll(true):Promise.resolve(false);
 }
 render();
-if(!window._opsAuthPoll)window._opsAuthPoll=setInterval(opsRefreshData,15000);
 
 
 

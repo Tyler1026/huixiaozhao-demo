@@ -95,16 +95,18 @@ var _serverRestoreSeq=0;
 function restoreFromServer(callback){
   if(!AUTH||AUTH.scope!=='admin'){if(callback)callback(false);return Promise.resolve(false);}
   var authEpoch=_authEpoch,readSeq=window._serverRestoreSeq=(window._serverRestoreSeq||0)+1;
+  var wasReady=!!window._opsDataReady;
+  var serverVersion=null;
   var localENT = OPS_ENT && OPS_ENT.length ? OPS_ENT.slice() : [];
-  return fetch('/api/sync?raw=1',{credentials:'same-origin',headers:{'X-HXZ-Report-Client':'website'}}).then(function(response){if(authEpoch!==_authEpoch||readSeq!==_serverRestoreSeq)throw new Error('同步请求已过期');return _authReadSync(response);}).then(function(raw){
+  return fetch('/api/sync?raw=1',{credentials:'same-origin',headers:{'X-HXZ-Report-Client':'website','X-HXZ-Sync-View':'compact-v1'}}).then(function(response){if(authEpoch!==_authEpoch||readSeq!==_serverRestoreSeq)throw new Error('同步请求已过期');serverVersion=response.headers&&response.headers.get('X-HXZ-Sync-Version');return _authReadSync(response);}).then(function(raw){
     if(authEpoch!==_authEpoch||readSeq!==_serverRestoreSeq)return;
-    if(!raw){ window._opsDataReady=false; if(callback)callback(false); return; }
+    if(!raw){ window._opsDataReady=wasReady; if(callback)callback(false); return false; }
     var srv = (raw.huixiaozhao_kb_v1 && raw.huixiaozhao_kb_v1.PROJECTS)
               ? raw.huixiaozhao_kb_v1 : raw;
     if(!srv||!srv.PROJECTS){
-      window._opsDataReady=false;
+      window._opsDataReady=wasReady;
       if(localENT.length && !OPS_ENT.length) OPS_ENT = localENT;
-      if(callback)callback(false); return;
+      if(callback)callback(false); return false;
     }
     var currentProject=cur;
     if(_acceptServerGeneration(srv)){localENT=[];currentProject=null;}
@@ -153,9 +155,12 @@ function restoreFromServer(callback){
     try{localStorage.setItem(LS_KEY,JSON.stringify(Object.assign(_safeSyncSnapshot(srv),{clientUser:AUTH.user,PROJECTS:PROJECTS,REPORTSTATE:REPORTSTATE,REPORT_HISTORY:REPORT_HISTORY,PENDING_CONFIRMS:PENDING_CONFIRMS})));}catch(e){}
     window._opsServerHadData=true;
     window._opsDataReady=true;
+    window._opsSyncVersion=serverVersion;
+    if(typeof opsSyncSchedule==='function')opsSyncSchedule(typeof opsSyncActive==='function'&&opsSyncActive()?15000:60000);
 
     if(callback) callback(true);
-  }).catch(function(e){if(authEpoch!==_authEpoch||readSeq!==_serverRestoreSeq)return;console.warn('[restoreFromServer]',e);window._opsDataReady=false;if(callback)callback(false);});
+    return true;
+  }).catch(function(e){if(authEpoch!==_authEpoch||readSeq!==_serverRestoreSeq)return;console.warn('[restoreFromServer]',e);window._opsDataReady=wasReady;if(callback)callback(false);return false;});
 }
 
 function clearPersist(){

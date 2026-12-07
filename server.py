@@ -724,7 +724,7 @@ class Handler(BaseHTTPRequestHandler):
     def cors(self):
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET,POST,OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-HXZ-Report-Client")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-HXZ-Report-Client, X-HXZ-Sync-View")
 
     def do_OPTIONS(self):
         self.send_response(200); self.cors(); self.end_headers()
@@ -776,6 +776,20 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/upload-file':
             from backend.upload_originals import download_upload
             return download_upload(self, self._account_session, self._account_config())
+        if path == '/api/admin/sync-status':
+            from urllib.parse import parse_qs, urlsplit
+            from backend.auth_routes import respond
+            from backend.sync_transport import compact_view, status_view
+            try:
+                require_admin(self._principal)
+            except AuthError as error:
+                return error_response(self, error)
+            since = (parse_qs(urlsplit(self.path).query).get('since') or [''])[0]
+            result = status_view(compact_view(_clean_sync_data(self._scoped_state)), since)
+            from report_service.hosted import engine_status
+            configured = engine_status().get('configured')
+            result['engineConfigured'] = configured if type(configured) is bool else None
+            return respond(self, 200, result)
         # ── 写入前快照查询（防覆盖事故的后路）──
         # GET /api/sync-history            → 列出快照 ts 与大小
         # GET /api/sync-history?ts=<ts>    → 取该份快照完整内容
@@ -791,6 +805,10 @@ class Handler(BaseHTTPRequestHandler):
             value = _clean_sync_data(self._scoped_state)
             if not website_reads_queue(self.headers):
                 value = legacy_sync_view(value)
+            from backend.sync_transport import compact_requested, compact_view, business_version
+            if compact_requested(self.headers):
+                value = compact_view(value)
+                return respond(self, 200, value, extra_headers={'X-HXZ-Sync-Version': business_version(value)})
             return respond(self, 200, value)
         # 政府端城市智库AI精选概括（只读，不修改数据库）
         if path == '/api/kb-summary':

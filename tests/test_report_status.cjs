@@ -20,13 +20,18 @@ function harness({requests = [], health = {report_engine: {configured: true}}, h
         if (healthFailure) throw new Error('offline');
         return {ok: true, json: async () => health};
       }
-      return {ok: true, json: async () => ({REPORT_REQUESTS: requests})};
+      return {ok:true,json:async()=>({ok:true,version:'fixture',changed:false,requests,resetGen:null,engineConfigured:healthFailure?null:health.report_engine.configured})};
     },
   };
+  Object.assign(context,{_authEpoch:1,RESET_GEN:null,opsTab:'reports',_opsDataReady:true,_opsSyncVersion:'fixture',document:{hidden:false,addEventListener(){},getElementById(){return null;}},addEventListener(){},renderOpsV2:()=>renders++});
+  context.window=context;
   vm.createContext(context);
   vm.runInContext(read('03.js') + '\n' + read('05.js'), context);
   context.REPORT_REQUESTS = requests.map(r => ({province: '湖北', city: '随州', by: '管理端', ts: 1, ...r}));
-  return {context, calls, poll: () => intervals.find(x => x.delay === 30000).fn(), renders: () => renders};
+  context._authJson=(url)=>context.fetch(url,{headers:{'X-HXZ-Report-Client':'website'}}).then(r=>r.json());
+  context.setTimeout=()=>1;context.clearTimeout=()=>{};
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'../frontend/ops/sync-poll.js'),'utf8'),context);
+  return {context,calls,poll:()=>context.opsSyncPoll(true),renders:()=>renders};
 }
 
 test('independent Word completion stays distinct from confirmed RAG publication', () => {
@@ -58,7 +63,8 @@ test('unpublished historical Word remains downloadable and needs regeneration ev
     assert.ok(!html.includes('推送中'));
     assert.ok(!html.includes("pushReportToRag('historical',this)"));
     await h.poll();
-    assert.equal(h.calls.length, 0);
+    assert.equal(h.calls.length, 1);
+    assert.ok(h.calls.every(c=>c.url.startsWith('/api/admin/sync-status')));
   }
 });
 
@@ -88,7 +94,7 @@ test('pending independent reports poll safe health readiness without changing th
   assert.ok(html.includes('申请已保存，待管理员完成报告服务配置后自动开始'));
   assert.ok(html.includes("cancelReportRequest('pending',this)"));
   assert.equal(h.context.REPORT_REQUESTS[0].status, 'pending');
-  assert.equal(h.calls.filter(c => c.url === '/health').length, 1);
+  assert.equal(h.calls.filter(c=>c.url.startsWith('/api/admin/sync-status')).length,1);
   assert.ok(h.calls.every(c => c.options.headers['X-HXZ-Report-Client'] === 'website'));
   assert.deepEqual(JSON.parse(JSON.stringify(h.context._rrEngineHealth)), {configured: false});
   assert.ok(!html.includes('HXZ_MODEL_KEY'));
@@ -119,7 +125,8 @@ test('a completed report keeps polling until its requested RAG publication is co
   assert.equal(h.calls.filter(c => c.url === '/health').length, 0);
   const callCount = h.calls.length;
   await h.poll();
-  assert.equal(h.calls.length, callCount);
+  assert.equal(h.calls.length,callCount+1);
+  assert.ok(h.calls.every(c=>c.url.startsWith('/api/admin/sync-status')));
 });
 
 test('configuration-blocked native report keeps polling and accepts the same server job resume', async () => {
@@ -127,7 +134,7 @@ test('configuration-blocked native report keeps polling and accepts the same ser
   const h = harness({requests});
   Object.assign(h.context.REPORT_REQUESTS[0], {status: 'failed', failureCode: 'configuration'});
   await h.poll();
-  assert.equal(h.calls.filter(c => c.url === '/api/sync?raw=1').length, 1);
+  assert.equal(h.calls.filter(c => c.url.startsWith('/api/admin/sync-status')).length, 1);
   assert.equal(h.context.REPORT_REQUESTS[0].status, 'running');
   assert.equal(h.context.REPORT_REQUESTS[0].failureCode, null);
   assert.ok(!h.context.rrPanel().includes('配置/认证异常'));
@@ -157,5 +164,6 @@ test('cancellation stays terminal when a native configuration resume is read bac
   assert.equal(h.context._rrMergeRequests([{...native, status: 'running', failureCode: null}]), false);
   assert.equal(h.context.REPORT_REQUESTS[0].status, 'cancelled');
   await h.poll();
-  assert.equal(h.calls.length, 0);
+  assert.equal(h.calls.length, 1);
+    assert.ok(h.calls.every(c=>c.url.startsWith('/api/admin/sync-status')));
 });

@@ -119,17 +119,19 @@ test('CSV success is shown only after persistence; failed save retains a retryab
 
 test('refresh polling cannot replace rows while a file batch or deletion is pending',async()=>{
   const h=await boot();let completeRead,refreshes=0;
-  h.ctx.restoreFromServer=()=>{refreshes++;};
+  h.ctx.restoreFromServer=()=>{refreshes++;return Promise.resolve(true);};
+  const authJson=h.ctx._authJson;
+  h.ctx._authJson=(url,body)=>url.startsWith('/api/admin/sync-status')?Promise.resolve({ok:true,version:'fixture',changed:true,requests:[],resetGen:null}):authJson(url,body);
   h.ctx.FileReader=class{readAsText(file){completeRead=()=>this.onload({target:{result:file.text}});}};
   const importing=h.ctx.opsEntImportFiles([file('pending.csv','企业名称\n慢速读取企业')]);
-  h.ctx.opsRefreshData();assert.equal(refreshes,0);
+  await h.ctx.opsRefreshData();assert.equal(refreshes,0);
   completeRead();await importing;
-  h.ctx.opsRefreshData();assert.equal(refreshes,1);
+  await h.ctx.opsRefreshData();assert.equal(refreshes,1);
   let completeSave;h.responder(()=>new Promise(resolve=>{completeSave=resolve;}));
   const deleting=h.ctx.opsEntDelete(0);
-  h.ctx.opsRefreshData();assert.equal(refreshes,1);
+  await h.ctx.opsRefreshData();assert.equal(refreshes,1);
   completeSave({ok:true});await deleting;
-  h.ctx.opsRefreshData();assert.equal(refreshes,2);
+  await h.ctx.opsRefreshData();assert.equal(refreshes,2);
 });
 
 test('a server read started before an import cannot overwrite the new batch on late arrival',async()=>{

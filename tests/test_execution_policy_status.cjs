@@ -15,10 +15,13 @@ function harness(rows = [row()]) {
   const c = {AUTH: {user: 'fixture-admin', scope: 'admin'}, Date, Math, Promise, window: {}, setTimeout, clearTimeout,
     setInterval: (fn, delay) => intervals.push({fn, delay}),
     localStorage: {getItem: () => null, setItem() {}}, render() {}, toast: value => toasts.push(value),
-    $: key => inputs[key], fetch: async (url, options) => {calls.push({url, options}); return {ok: true, json: async () => ({REPORT_REQUESTS: rows})};}};
+    $: key => inputs[key], fetch: async (url, options) => {calls.push({url, options}); return {ok: true, json: async () => ({ok:true,version:'fixture',changed:false,requests:rows,resetGen:null})};}};
+  Object.assign(c,{_authEpoch:1,RESET_GEN:null,opsTab:'reports',_opsDataReady:true,_opsSyncVersion:'fixture',document:{hidden:false,addEventListener(){}},addEventListener(){},renderOpsV2(){}});c.window=c;
   vm.createContext(c); vm.runInContext(read('03.js') + '\n' + read('05.js'), c);
   c.REPORT_REQUESTS = JSON.parse(JSON.stringify(rows));
-  return {c, calls, toasts, poll: () => intervals.find(x => x.delay === 30000).fn()};
+  c._authJson=url=>c.fetch(url,{}).then(r=>r.json());c.setTimeout=()=>1;c.clearTimeout=()=>{};
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'../frontend/ops/sync-poll.js'),'utf8'),c);
+  return {c,calls,toasts,poll:()=>c.opsSyncPoll(true)};
 }
 
 test('paused and pause requested remain static and do not promise automatic retry or money cap', () => {
@@ -58,7 +61,7 @@ test('polling paused work only reads state and duplicate same city submission do
   assert.match(toasts[0], /已有进行中的申请/);
   await poll();
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].url, '/api/sync?raw=1');
+  assert.ok(calls[0].url.startsWith('/api/admin/sync-status'));
   assert.notEqual(calls[0].options.method, 'POST');
 });
 test('unsafe audit text and numeric poison are never rendered as policy detail', () => {

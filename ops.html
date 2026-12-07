@@ -3738,6 +3738,7 @@ function _rrJson(url,options){
   });
 }
 function _rrServerState(raw){
+  if(raw&&raw.ok===true&&Array.isArray(raw.requests))return {REPORT_REQUESTS:raw.requests,RESET_GEN:raw.resetGen};
   return raw&&raw.huixiaozhao_kb_v1&&raw.huixiaozhao_kb_v1.REPORT_REQUESTS?raw.huixiaozhao_kb_v1:raw;
 }
 function _rrCacheRequests(){
@@ -3807,7 +3808,7 @@ function _rrFlushOutbox(){
       }
       return receipt;
     }
-    var promise=_rrJson('/api/sync?raw=1').then(function(raw){
+    var promise=_rrJson('/api/admin/sync-status').then(function(raw){
       var receipt=findReceipt(raw);
       if(receipt) return receipt;
       var state=_rrServerState(raw);
@@ -3820,7 +3821,7 @@ function _rrFlushOutbox(){
           var failure=new Error(resp&&resp.rejected==='stale-generation'?'数据已重置，请刷新并重新发起申请':'申请尚未保存，将自动重试');
           failure.blocked=!!(resp&&resp.rejected==='stale-generation');throw failure;
         }
-        return _rrJson('/api/sync?raw=1').then(function(saved){
+        return _rrJson('/api/admin/sync-status').then(function(saved){
           var confirmed=findReceipt(saved);
           if(!confirmed) throw new Error('申请尚未读回，将自动重试');
           return confirmed;
@@ -3916,31 +3917,7 @@ function cancelReportRequest(id,btn){
       toast('网络错误，取消失败');render();
     });
 }
-/* Refresh checkpoints even while status stays running. A polling error never
-   changes a report's server status or discards a pending submission. */
-setInterval(function(){
-  if(!_rrAdminReady())return;
-  _rrFlushOutbox();
-  if(!REPORT_REQUESTS.length) return;
-  var active=REPORT_REQUESTS.some(function(r){return ['pending','running','pause_requested','paused'].indexOf(r.status)>=0||(r.engine==='full-v1'&&((r.status==='done'&&r.pushRequested&&!r.pushed)||(r.status==='failed'&&r.failureCode==='configuration')));});
-  if(!active) return;
-  var changed=false;
-  var sync=_rrJson('/api/sync?raw=1').then(function(raw){
-    var state=_rrServerState(raw),srv=state&&state.REPORT_REQUESTS;
-    if(!srv||!srv.length) return;
-    changed=_rrMergeRequests(srv)||changed;
-  }).catch(function(){});
-  var health=Promise.resolve();
-  if(REPORT_REQUESTS.some(function(r){return r.engine==='full-v1'&&r.status==='pending';})){
-    health=_rrJson('/health').then(function(raw){
-      var engine=raw&&raw.report_engine;
-      // Cache only readiness, never provider credentials or configuration names.
-      var ready=engine&&typeof engine.configured==='boolean'?{configured:engine.configured}:null;
-      if(JSON.stringify(_rrEngineHealth)!==JSON.stringify(ready)){_rrEngineHealth=ready;changed=true;}
-    }).catch(function(){if(_rrEngineHealth!==null){_rrEngineHealth=null;changed=true;}});
-  }
-  return Promise.all([sync,health]).then(function(){if(changed)render();});
-},30000);
+/* Report progress is refreshed by the shared adaptive sync coordinator. */
 function rrStatusBadge(s,r){
   if(r&&r.engine==='full-v1'){
     if(s==='draft_ready') return '<span class="ops-badge orange">研判稿已生成 · 含待核实事项</span>';
@@ -3976,6 +3953,7 @@ function rrStatusBadge(s,r){
 })();
 /* ===== 每秒轻量刷新：只更新计时文字，不重绘整页 ===== */
 setInterval(function(){
+  if(!_rrAdminReady())return;
   var r=(REPORT_REQUESTS||[]).find(function(x){return x.status==='running';});
   if(!r) return;
   var el=document.getElementById('rrElapsed');
@@ -4366,15 +4344,7 @@ function render(){
       restore();  // 先用本地缓存快速渲染
       // 从服务器拉取最新数据
       restoreFromServer(function(ok){ if(ok) renderOpsV2(); });
-      // 周期性自动刷新：政府端新注册/新建城市后，管理端无需手动刷新即可同步出现
-      if(!render._opsPollTimer){
-        render._opsPollTimer=setInterval(function(){
-          var _before=Object.keys(PROJECTS).length;
-          restoreFromServer(function(ok){
-            if(ok && Object.keys(PROJECTS).length!==_before){ renderOpsV2(); }
-          });
-        }, 15000);
-      }
+      // The adaptive sync coordinator owns periodic refreshes.
     }
     renderOpsV2();
     return;
@@ -9665,16 +9635,18 @@ var _serverRestoreSeq=0;
 function restoreFromServer(callback){
   if(!AUTH||AUTH.scope!=='admin'){if(callback)callback(false);return Promise.resolve(false);}
   var authEpoch=_authEpoch,readSeq=window._serverRestoreSeq=(window._serverRestoreSeq||0)+1;
+  var wasReady=!!window._opsDataReady;
+  var serverVersion=null;
   var localENT = OPS_ENT && OPS_ENT.length ? OPS_ENT.slice() : [];
-  return fetch('/api/sync?raw=1',{credentials:'same-origin',headers:{'X-HXZ-Report-Client':'website'}}).then(function(response){if(authEpoch!==_authEpoch||readSeq!==_serverRestoreSeq)throw new Error('同步请求已过期');return _authReadSync(response);}).then(function(raw){
+  return fetch('/api/sync?raw=1',{credentials:'same-origin',headers:{'X-HXZ-Report-Client':'website','X-HXZ-Sync-View':'compact-v1'}}).then(function(response){if(authEpoch!==_authEpoch||readSeq!==_serverRestoreSeq)throw new Error('同步请求已过期');serverVersion=response.headers&&response.headers.get('X-HXZ-Sync-Version');return _authReadSync(response);}).then(function(raw){
     if(authEpoch!==_authEpoch||readSeq!==_serverRestoreSeq)return;
-    if(!raw){ window._opsDataReady=false; if(callback)callback(false); return; }
+    if(!raw){ window._opsDataReady=wasReady; if(callback)callback(false); return false; }
     var srv = (raw.huixiaozhao_kb_v1 && raw.huixiaozhao_kb_v1.PROJECTS)
               ? raw.huixiaozhao_kb_v1 : raw;
     if(!srv||!srv.PROJECTS){
-      window._opsDataReady=false;
+      window._opsDataReady=wasReady;
       if(localENT.length && !OPS_ENT.length) OPS_ENT = localENT;
-      if(callback)callback(false); return;
+      if(callback)callback(false); return false;
     }
     var currentProject=cur;
     if(_acceptServerGeneration(srv)){localENT=[];currentProject=null;}
@@ -9723,9 +9695,12 @@ function restoreFromServer(callback){
     try{localStorage.setItem(LS_KEY,JSON.stringify(Object.assign(_safeSyncSnapshot(srv),{clientUser:AUTH.user,PROJECTS:PROJECTS,REPORTSTATE:REPORTSTATE,REPORT_HISTORY:REPORT_HISTORY,PENDING_CONFIRMS:PENDING_CONFIRMS})));}catch(e){}
     window._opsServerHadData=true;
     window._opsDataReady=true;
+    window._opsSyncVersion=serverVersion;
+    if(typeof opsSyncSchedule==='function')opsSyncSchedule(typeof opsSyncActive==='function'&&opsSyncActive()?15000:60000);
 
     if(callback) callback(true);
-  }).catch(function(e){if(authEpoch!==_authEpoch||readSeq!==_serverRestoreSeq)return;console.warn('[restoreFromServer]',e);window._opsDataReady=false;if(callback)callback(false);});
+    return true;
+  }).catch(function(e){if(authEpoch!==_authEpoch||readSeq!==_serverRestoreSeq)return;console.warn('[restoreFromServer]',e);window._opsDataReady=wasReady;if(callback)callback(false);return false;});
 }
 
 function clearPersist(){
@@ -11804,6 +11779,8 @@ function _authReadSync(response){
   return response.json();
 }
 function _authResetView(){
+  if(typeof opsSyncReset==='function')opsSyncReset();
+  window._opsSyncVersion=null;
   if(typeof materialResetSession==='function')materialResetSession();
   if(typeof workspaceSyncReset==='function')workspaceSyncReset();
   PROJECTS={};USER_PROFILES={};CITY_ACCOUNTS={};INVITE_CODES={};REPORT_REQUESTS=[];
@@ -11876,14 +11853,9 @@ function render(){
   renderOpsV2();
 }
 function opsRefreshData(){
-  if(opsEntImportFiles.pending||opsEntDelete.pending||(typeof WORKSPACE_SYNC!=='undefined'&&WORKSPACE_SYNC.pending))return;
-  if(AUTH&&AUTH.scope==='admin'&&window._opsDataReady)return restoreFromServer(function(ok){
-    if(ok){render._opsLoadError='';renderOpsV2();}
-    else{render._opsRestored=false;render._opsLoadError='unavailable';render();}
-  });
+  return typeof opsSyncPoll==='function'?opsSyncPoll(true):Promise.resolve(false);
 }
 render();
-if(!window._opsAuthPoll)window._opsAuthPoll=setInterval(opsRefreshData,15000);
 
 
 
@@ -14800,6 +14772,84 @@ function ragBaseOpenCategory(key,index){
   body+=rows.length?rows.map(function(row,i){return renderChunk(row,i+1,null);}).join(''):'<p style="padding:20px;color:#667590">当前分类暂无基础材料。</p>';
   openModal(ragEsc(title)+' · 基础材料', '<div style="max-height:65vh;overflow-y:auto;overflow-wrap:anywhere">'+body+'</div>','<button type="button" class="ops-ui-button" onclick="closeModal()">关闭</button>');
 }
+/* One adaptive coordinator. Browser polling never controls server research. */
+var OPS_SYNC={pending:null,timer:null,errors:0,lastAt:0,tab:Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)};
+function opsSyncReset(){
+  if(OPS_SYNC.timer)clearTimeout(OPS_SYNC.timer);
+  OPS_SYNC.timer=null;OPS_SYNC.errors=0;OPS_SYNC.lastAt=0;
+  // Old requests still settle, but cannot apply after the auth epoch changes.
+  OPS_SYNC.pending=null;
+}
+function opsSyncVisible(){return typeof document.hidden==='undefined'||!document.hidden;}
+function opsSyncActive(){
+  return typeof opsTab!=='undefined'&&opsTab==='reports'&&(REPORT_REQUESTS||[]).some(function(r){
+    return r&&['pending','running','pause_requested'].indexOf(r.status)>=0;
+  });
+}
+function opsSyncBusy(){
+  return (typeof opsEntImportFiles!=='undefined'&&opsEntImportFiles.pending)||
+    (typeof opsEntDelete!=='undefined'&&opsEntDelete.pending)||
+    (typeof WORKSPACE_SYNC!=='undefined'&&WORKSPACE_SYNC.pending)||window._serverSyncLock;
+}
+function opsSyncLeader(force){
+  try{
+    var key='hxz_admin_poll_leader_v1:'+AUTH.user,now=Date.now();
+    var lease=JSON.parse(localStorage.getItem(key)||'null');
+    if(!force&&lease&&lease.tab!==OPS_SYNC.tab&&lease.until>now&&now-OPS_SYNC.lastAt<60000)return false;
+    localStorage.setItem(key,JSON.stringify({tab:OPS_SYNC.tab,until:now+45000}));
+  }catch(_){}
+  return true;
+}
+function opsSyncSchedule(delay){
+  if(OPS_SYNC.timer)clearTimeout(OPS_SYNC.timer);
+  OPS_SYNC.timer=setTimeout(function(){OPS_SYNC.timer=null;opsSyncPoll(false);},delay);
+}
+function opsSyncPoll(force){
+  if(OPS_SYNC.pending)return OPS_SYNC.pending;
+  if(!AUTH||AUTH.scope!=='admin'||!window._opsDataReady){opsSyncSchedule(15000);return Promise.resolve(false);}
+  // Unconfirmed user submissions keep their durable retry path, even if hidden.
+  if(typeof _rrFlushOutbox==='function')_rrFlushOutbox();
+  if(!opsSyncVisible()){opsSyncSchedule(60000);return Promise.resolve(false);}
+  if(opsSyncBusy()){opsSyncSchedule(5000);return Promise.resolve(false);}
+  if(!opsSyncLeader(!!force)){opsSyncSchedule(15000);return Promise.resolve(false);}
+  var epoch=_authEpoch,user=AUTH.user,version=window._opsSyncVersion||'';
+  OPS_SYNC.lastAt=Date.now();
+  function current(){return epoch===_authEpoch&&AUTH&&AUTH.scope==='admin'&&AUTH.user===user;}
+  var work=_authJson('/api/admin/sync-status?since='+encodeURIComponent(version)).then(function(data){
+    if(!current())return false;
+    if(typeof data.version!=='string'||!Array.isArray(data.requests)||typeof data.changed!=='boolean')throw new Error('同步响应不完整');
+    OPS_SYNC.errors=0;
+    var ready=typeof data.engineConfigured==='boolean'?{configured:data.engineConfigured}:null;
+    var healthChanged=JSON.stringify(_rrEngineHealth)!==JSON.stringify(ready);
+    _rrEngineHealth=ready;
+    if(data.changed||!version||data.resetGen!==RESET_GEN){
+      if(opsSyncBusy())return false;
+      return restoreFromServer(function(ok){if(ok&&current())renderOpsV2();}).then(function(ok){
+        if(!ok&&current())throw new Error('同步下载未完成');
+        return ok;
+      });
+    }
+    var changed=typeof _rrMergeRequests==='function'&&_rrMergeRequests(data.requests);
+    if(changed||healthChanged)renderOpsV2();
+    return true;
+  }).catch(function(){
+    // Keep the last good view on transient errors. Authentication handles 401.
+    if(current())OPS_SYNC.errors=Math.min(OPS_SYNC.errors+1,4);
+    return false;
+  }).then(function(result){
+    if(OPS_SYNC.pending===work)OPS_SYNC.pending=null;
+    if(current())opsSyncSchedule(OPS_SYNC.errors?Math.min(120000,15000*Math.pow(2,OPS_SYNC.errors)):(opsSyncActive()?15000:60000));
+    return result;
+  });
+  OPS_SYNC.pending=work;
+  return work;
+}
+if(typeof document.addEventListener==='function')document.addEventListener('visibilitychange',function(){
+  if(opsSyncVisible())opsSyncPoll(true);
+  else if(OPS_SYNC.timer){clearTimeout(OPS_SYNC.timer);OPS_SYNC.timer=null;}
+});
+if(typeof window.addEventListener==='function')window.addEventListener('focus',function(){opsSyncPoll(true);});
+opsSyncSchedule(15000);
 /* City profiles: concise dashboard over unchanged source-bound facts and reviewed analysis. */
 function cpProfileRevision(key){
   var project=PROJECTS[key]||{},text=savedEvidenceIdentity(key,project.topic||'')+'|'+JSON.stringify(project.onboarding||{}),hash=2166136261;
