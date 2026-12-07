@@ -34,7 +34,7 @@ function harness(app = 'index') {
     vm.runInContext(idx03.slice(idx03.indexOf('var AUTH=')).replace('\nloadAuth();', ''), ctx);
     vm.runInContext(idx06.slice(0, idx06.indexOf('/* 随州常驻')), ctx);
   } else {
-    const preamble = ops17.slice(0, ops17.indexOf('\nrender();\nif(!window._opsAuthPoll)'));
+    const preamble = ops17.slice(0, ops17.indexOf('\nrender();\n'));
     vm.runInContext(preamble, ctx);
     // Invitation rendering now shares the real workspace UI/filter helpers;
     // load those functions too instead of making the legacy alias self-contained.

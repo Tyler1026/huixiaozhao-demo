@@ -60,10 +60,10 @@ test('both report status readers require a saved full-report phase, regardless o
   }
 });
 
-test('admin refresh failure exposes retry instead of leaving the next tab in a loading state', () => {
-  let rendered=0, loaded=0;
-  const c={AUTH:{scope:'admin'},window:{_opsDataReady:true},opsEntImportFiles(){},opsEntDelete(){},render(){rendered++;},renderOpsV2(){loaded++;},restoreFromServer(callback){c.window._opsDataReady=false;callback(false);}};
-  c.render._opsRestored=true;vm.createContext(c);
+test('admin refresh delegates to the shared coordinator without discarding the last good view', async () => {
+  let calls=0;
+  const c={window:{_opsDataReady:true},opsSyncPoll(force){assert.equal(force,true);calls++;return Promise.resolve(false);}};
+  vm.createContext(c);
   vm.runInContext(declaration(source('frontend/ops/script-03-sections/17.js'),'opsRefreshData').split('\nrender();')[0],c);
-  c.opsRefreshData();assert.equal(rendered,1);assert.equal(c.render._opsRestored,false);assert.equal(c.render._opsLoadError,'unavailable');assert.equal(loaded,0);
+  await c.opsRefreshData();assert.equal(calls,1);assert.equal(c.window._opsDataReady,true);
 });

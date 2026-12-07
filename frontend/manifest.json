@@ -67,7 +67,7 @@
     ]
   },
   "ops.html": {
-    "sha256": "c61c7cdc5787bab76cd71ce7cdd82e6531b25c8873ffa772bc726ea8246a0a0c",
+    "sha256": "e3547959384c5eb8382aac2d6257c022a280b0a81c67ace63771a65e9226de75",
     "parts": [
       "frontend/ops/markup-01.html",
       "frontend/ops/style-01.css",
@@ -114,6 +114,7 @@
       "frontend/ops/script-03-sections/15.js",
       "frontend/ops/script-03-sections/16.js",
       "frontend/ops/script-03-sections/17.js",
+      "frontend/ops/sync-poll.js",
       "frontend/ops/city-profile-v2.js",
       "frontend/ops/docking-receiving.js",
       "frontend/ops/script-03-sections/18.js",

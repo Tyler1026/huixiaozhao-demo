@@ -33,7 +33,7 @@ def _accepts_gzip(headers):
     return accepted.get('gzip', accepted.get('*', 0)) > 0
 
 
-def respond(handler, status, value, *, cookie=None):
+def respond(handler, status, value, *, cookie=None, extra_headers=None):
     data = json.dumps(value, ensure_ascii=False).encode()
     compressed = False
     if len(data) >= 1024 and _accepts_gzip(getattr(handler, 'headers', {})):
@@ -46,7 +46,9 @@ def respond(handler, status, value, *, cookie=None):
     if compressed:
         handler.send_header('Content-Encoding', 'gzip')
     handler.send_header('Cache-Control', 'no-store')
-    handler.send_header('Vary', 'Cookie, Accept-Encoding, X-HXZ-Report-Client, Sec-Fetch-Site, Sec-Fetch-Dest, Sec-Fetch-Mode')
+    handler.send_header('Vary', 'Cookie, Accept-Encoding, X-HXZ-Report-Client, X-HXZ-Sync-View, Sec-Fetch-Site, Sec-Fetch-Dest, Sec-Fetch-Mode')
+    for name, header_value in (extra_headers or {}).items():
+        handler.send_header(name, header_value)
     if cookie:
         handler.send_header('Set-Cookie', cookie)
     handler.cors()
@@ -189,5 +191,9 @@ def sync_guard(headers, admin_config, access_guard, report_guard):
     """Recheck the live session inside the same lock used to merge the snapshot."""
     def guard(raw, state):
         principal = require_session(headers, state, admin_config=admin_config)
+        if b'_hxzReportFile' in raw:
+            from .access_control import scoped_sync_view
+            from .sync_transport import restore_file_payloads
+            raw = restore_file_payloads(raw, scoped_sync_view(state, principal))
         return report_guard(access_guard(raw, state, principal), state)
     return guard

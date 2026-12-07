@@ -32,6 +32,7 @@ function _rrJson(url,options){
   });
 }
 function _rrServerState(raw){
+  if(raw&&raw.ok===true&&Array.isArray(raw.requests))return {REPORT_REQUESTS:raw.requests,RESET_GEN:raw.resetGen};
   return raw&&raw.huixiaozhao_kb_v1&&raw.huixiaozhao_kb_v1.REPORT_REQUESTS?raw.huixiaozhao_kb_v1:raw;
 }
 function _rrCacheRequests(){
@@ -101,7 +102,7 @@ function _rrFlushOutbox(){
       }
       return receipt;
     }
-    var promise=_rrJson('/api/sync?raw=1').then(function(raw){
+    var promise=_rrJson('/api/admin/sync-status').then(function(raw){
       var receipt=findReceipt(raw);
       if(receipt) return receipt;
       var state=_rrServerState(raw);
@@ -114,7 +115,7 @@ function _rrFlushOutbox(){
           var failure=new Error(resp&&resp.rejected==='stale-generation'?'数据已重置，请刷新并重新发起申请':'申请尚未保存，将自动重试');
           failure.blocked=!!(resp&&resp.rejected==='stale-generation');throw failure;
         }
-        return _rrJson('/api/sync?raw=1').then(function(saved){
+        return _rrJson('/api/admin/sync-status').then(function(saved){
           var confirmed=findReceipt(saved);
           if(!confirmed) throw new Error('申请尚未读回，将自动重试');
           return confirmed;
@@ -210,31 +211,7 @@ function cancelReportRequest(id,btn){
       toast('网络错误，取消失败');render();
     });
 }
-/* Refresh checkpoints even while status stays running. A polling error never
-   changes a report's server status or discards a pending submission. */
-setInterval(function(){
-  if(!_rrAdminReady())return;
-  _rrFlushOutbox();
-  if(!REPORT_REQUESTS.length) return;
-  var active=REPORT_REQUESTS.some(function(r){return ['pending','running','pause_requested','paused'].indexOf(r.status)>=0||(r.engine==='full-v1'&&((r.status==='done'&&r.pushRequested&&!r.pushed)||(r.status==='failed'&&r.failureCode==='configuration')));});
-  if(!active) return;
-  var changed=false;
-  var sync=_rrJson('/api/sync?raw=1').then(function(raw){
-    var state=_rrServerState(raw),srv=state&&state.REPORT_REQUESTS;
-    if(!srv||!srv.length) return;
-    changed=_rrMergeRequests(srv)||changed;
-  }).catch(function(){});
-  var health=Promise.resolve();
-  if(REPORT_REQUESTS.some(function(r){return r.engine==='full-v1'&&r.status==='pending';})){
-    health=_rrJson('/health').then(function(raw){
-      var engine=raw&&raw.report_engine;
-      // Cache only readiness, never provider credentials or configuration names.
-      var ready=engine&&typeof engine.configured==='boolean'?{configured:engine.configured}:null;
-      if(JSON.stringify(_rrEngineHealth)!==JSON.stringify(ready)){_rrEngineHealth=ready;changed=true;}
-    }).catch(function(){if(_rrEngineHealth!==null){_rrEngineHealth=null;changed=true;}});
-  }
-  return Promise.all([sync,health]).then(function(){if(changed)render();});
-},30000);
+/* Report progress is refreshed by the shared adaptive sync coordinator. */
 function rrStatusBadge(s,r){
   if(r&&r.engine==='full-v1'){
     if(s==='draft_ready') return '<span class="ops-badge orange">研判稿已生成 · 含待核实事项</span>';
