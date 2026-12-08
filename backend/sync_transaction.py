@@ -16,11 +16,12 @@ class SyncWriteConflict(ValueError):
 
 
 class PostgresSession:
-    def __init__(self, connect, snapshot, *, read_only=False, checkpoint_snapshot=None):
+    def __init__(self, connect, snapshot, *, read_only=False, checkpoint_snapshot=None, poll_index=None):
         self.read_only = read_only
         self.connect = connect
         self.snapshot = snapshot
         self.checkpoint_snapshot = checkpoint_snapshot or snapshot
+        self.poll_index = poll_index
         self.connection = self.cursor = None
         self.committed = False
 
@@ -69,6 +70,8 @@ class PostgresSession:
             if snapshot(self.cursor) is False:
                 raise OSError('snapshot unavailable')
             self.cursor.execute('UPDATE sync_data SET data=%s,updated_at=NOW() WHERE id=1', (value,))
+            if self.poll_index:
+                self.poll_index(self.cursor, value)
             self.connection.commit()
             self.committed = True
             self.current = value
@@ -93,10 +96,12 @@ class PostgresSession:
 @contextlib.contextmanager
 def postgres_session(*, read_only=False):
     from . import storage
+    from .sync_poll_index import maintain_optional
     def connect():
         return storage.psycopg2.connect(storage.DATABASE_URL, connect_timeout=10)
     with PostgresSession(connect, storage._db_snapshot, read_only=read_only,
-                         checkpoint_snapshot=storage._db_checkpoint_snapshot) as session:
+                         checkpoint_snapshot=storage._db_checkpoint_snapshot,
+                         poll_index=maintain_optional) as session:
         yield session
 
 

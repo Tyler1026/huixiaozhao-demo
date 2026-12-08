@@ -764,6 +764,20 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/reminders':
             from backend.reminders import handle_request
             return handle_request(self, b'', self._account_session, self._account_config())
+        if path == '/api/admin/sync-status' and _PG_AVAIL and DATABASE_URL:
+            from urllib.parse import parse_qs, urlsplit
+            from backend.sync_poll_index import read_admin_status
+            from backend.auth_routes import respond
+            try:
+                since = (parse_qs(urlsplit(self.path).query).get('since') or [''])[0]
+                result = read_admin_status(self.headers, self._account_config(), since)
+            except AuthError as error:
+                return error_response(self, error)
+            if result is not None:
+                from report_service.hosted import engine_status
+                configured = engine_status().get('configured')
+                result['engineConfigured'] = configured if type(configured) is bool else None
+                return respond(self, 200, result)
         if path.startswith('/api/') or path == '/rag-log':
             try:
                 state = load_state(bool(_PG_AVAIL and DATABASE_URL), _db_get, SYNC_PATH)
@@ -949,9 +963,11 @@ class Handler(BaseHTTPRequestHandler):
             serve_html(self, html_path)
         elif self.path == "/health":
             from report_service.hosted import engine_status
+            from backend.sync_poll_index import configuration_status
             port = self.server.server_address[1]
             role = "ops" if port == PORT_OPS else "gov"
             body = json.dumps({"ok": True, "model": MODEL, "key": bool(DS_KEY),
+                               "sync_poll_index": configuration_status(),
                                "fallback_model": os.environ.get('HXZ_FALLBACK_MODEL','') if os.environ.get('HXZ_PRIMARY_PROVIDER')=='openai' else '',
                                "role": role, "port": port,
                                "auxiliary_research": {
@@ -1761,6 +1777,9 @@ if __name__ == "__main__":
     if not DS_KEY:
         print("[kb] WARN: DEEPSEEK_API_KEY 未设置 — 页面可访问，但 AI 问答/报告会报错。请在 Railway Variables 里配置 DEEPSEEK_API_KEY。")
     _init_db()
+    if _PG_AVAIL and DATABASE_URL:
+        from backend.sync_poll_index import initialize_database
+        initialize_database()
     if DATABASE_URL:
         from backend.upload_repair import start_legacy_upload_repair
         start_legacy_upload_repair(_sync_transaction, _extract_doc_text)
