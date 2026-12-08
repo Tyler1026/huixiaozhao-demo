@@ -95,6 +95,8 @@ def _db_set(data_str):
             "INSERT INTO sync_data(id,data,updated_at) VALUES(1,%s,NOW()) "
             "ON CONFLICT(id) DO UPDATE SET data=EXCLUDED.data,updated_at=NOW()",
             (data_str,))
+        from .sync_poll_index import maintain_optional
+        maintain_optional(cur, data_str)
         conn.commit(); return True
     except Exception as e:
         print('[db] write_failed', type(e).__name__, getattr(e, 'pgcode', None), flush=True)
