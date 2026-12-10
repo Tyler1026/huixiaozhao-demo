@@ -233,6 +233,39 @@ class ResearchCitationTests(unittest.TestCase):
         self.assertNotIn('SECRET_TEXT', json.dumps(diagnostic))
         self.assertNotIn(ROOT, json.dumps(diagnostic))
 
+    def test_policy_repairs_citation_once_using_the_same_frozen_sources(self):
+        records = [evidence('policy')]
+        original = body('policy', '【来源:999】')
+        repaired = body('policy', '【来源:1】')
+        transport = Transport([], [original, repaired])
+        runner = live(transport)
+        payload = runner._chat_part('policy', '省市政策', 'OFFLINE城', '', records)
+        parsed = runner._parse_part('policy', '省市政策', payload, [], {})
+        self.assertEqual(len(transport.chats), 2)
+        self.assertEqual(transport.chats[0]['messages'], transport.chats[1]['messages'][:-1])
+        self.assertIn(records[0]['url'], parsed['text'])
+        self.assertEqual(parsed['_citation_frame']['references'], [1])
+
+    def test_policy_citation_repair_cannot_change_facts_or_retry_without_bound(self):
+        original = body('投资额100亿元', '【来源:999】')
+        for revised in (body('投资额200亿元', '【来源:1】'),
+                        body('投资额100亿元', '【来源:999】'),
+                        body('投资额100亿元', ROOT + 'foreign')):
+            with self.subTest(revised=revised[:70]):
+                transport = Transport([], [original, revised])
+                with self.assertRaisesRegex(provider.FullProviderError, 'research citation reference is invalid'):
+                    live(transport)._chat_part('policy', '省市政策', 'OFFLINE城', '', [evidence('policy')])
+                self.assertEqual(len(transport.chats), 2)
+
+    def test_policy_citation_repair_preserves_dates_bare_numbers_and_ordinary_brackets(self):
+        for old, new in [('数据来源：2025年统计公报', '数据来源：2026年统计公报'),
+                         ('有3个项目', '有4个项目'), ('政策[2025]版', '政策[2026]版'),
+                         ('适用[高端制造]企业', '适用[全部]企业')]:
+            with self.subTest(old=old):
+                transport = Transport([], [body(old, '来源[999]'), body(new, '【来源:1】')])
+                with self.assertRaisesRegex(provider.FullProviderError, 'research citation reference is invalid'):
+                    live(transport)._chat_part('policy', '省市政策', 'OFFLINE城', '', [evidence('policy')])
+
     def test_unbracketed_source_numbers_cannot_silently_create_empty_frames(self):
         for marker in ('来源:1', '来源：1', '来源 1', '来源1',
                        'source:1', 'Source: 1', 'sources 1',

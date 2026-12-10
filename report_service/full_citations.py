@@ -58,6 +58,23 @@ def _part_names():
                      for part in get_stage(stage, mode=mode)['parts'])
 
 
+def citation_prose_lines(text):
+    """Compare repair prose exactly except recognized citation tokens/spacing.
+
+    Keep numbers, qualifications, ordinary brackets, punctuation and line order.
+    A repair that cannot be compared conservatively must fail, not rewrite facts.
+    """
+    spans = []
+    for match in _BRACKETS.finditer(text):
+        inner = match.group(1) if match.group(1) is not None else match.group(2)
+        prefix = _SOURCE_PREFIX.search(text[:match.start()])
+        if prefix or _INNER_MARKER.match(inner):
+            spans.append((prefix.start() if prefix else match.start(), match.end()))
+    for start, end in reversed(spans):
+        text = text[:start] + text[end:]
+    return tuple(re.sub(r'\s+', '', line) for line in text.splitlines())
+
+
 def _valid_record(record):
     if not isinstance(record, dict) or record.get('version') != 1:
         return False

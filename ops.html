@@ -4150,6 +4150,13 @@ function rrPolicyInfo(r){
   var attempts=number(u.attempts_total),retries=number(u.retries),work=number(u.work_seconds);
   if(attempts!==null&&retries!==null)text+=' 累计启动 '+attempts+' 次，自动重试 '+retries+' 次。';
   if(work!==null)text+=' 累计工作 '+Math.floor(work/60)+' 分钟。';
+  var diagnostic=r.lastDiagnostic;
+  if(diagnostic&&typeof diagnostic==='object'){
+    text+=' 最近失败：'+(diagnostic.stage||'未记录阶段')+' / '+(diagnostic.part||'未记录小节')+'；类别 '+(diagnostic.code||'未知')+'。';
+    if(Array.isArray(diagnostic.issues)&&diagnostic.issues.length)text+=' 校验原因 '+diagnostic.issues.join('、')+'。';
+    if(typeof diagnostic.http_status==='number')text+=' 上游状态 HTTP '+diagnostic.http_status+'。';
+    if(diagnostic.operation)text+=' 操作 '+diagnostic.operation+'。';
+  }
   return text+' 次数和工作时间受限，费用需另行核对。';
 }
 function rrIssuesBanner(r){

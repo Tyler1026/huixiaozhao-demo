@@ -36,6 +36,15 @@ test('paused and pause requested remain static and do not promise automatic retr
     assert.doesNotMatch(html, /downloadReqFile|pushReportToRag/);
   }
 });
+
+test('paused report exposes its safe failure summary and escapes diagnostic labels', () => {
+  const value=row();value.lastDiagnostic={stage:'chain',part:'补链强链方向<script>',code:'upstream',issues:['other_provider'],operation:'chat',http_status:502};
+  const {c}=harness([value]);const html=c.rrPanel();
+  assert.match(html,/最近失败：chain \/ 补链强链方向&lt;script&gt;/);
+  assert.match(html,/上游状态 HTTP 502/);
+  assert.match(html,/操作 chat/);
+  assert.doesNotMatch(html,/<script>/);
+});
 test('stale policy snapshots cannot restart held work; newer explicit continue can', () => {
   for (const status of ['paused', 'pause_requested']) {
     const {c} = harness([row(status)]);

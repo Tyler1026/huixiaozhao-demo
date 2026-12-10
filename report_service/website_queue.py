@@ -412,6 +412,52 @@ class WebsiteQueue:
         if not write(json.dumps(state, ensure_ascii=False)):
             raise OSError('website storage unavailable')
 
+    def record_worker_result(self, result):
+        """Retain only static diagnostics and bounded counts for this native job."""
+        codes = {'configuration', 'quality', 'upstream', 'rate_limit', 'timeout',
+                 'worker_crash', 'artifact', 'step_attempts_exhausted',
+                 'report_retries_exhausted', 'quality_repeated'}
+        if not isinstance(result, dict) or type(result.get('code')) is not str or result['code'] not in codes:
+            return False
+        raw = result.get('diagnostics')
+        raw = raw if isinstance(raw, dict) else {}
+        diagnostic = {'code': result['code'], 'at': int(time.time() * 1000)}
+        if type(raw.get('phase')) is str and raw['phase'] in {'provider', 'output', 'context', 'stage_validation', 'bundle_validation'}:
+            diagnostic['phase'] = raw['phase']
+        from .full_contract import get_stage, STAGES
+        stage_ids = {stage['id'] for stage in STAGES}
+        if type(raw.get('stage')) is str and raw['stage'] in stage_ids:
+            diagnostic['stage'] = raw['stage']
+            parts = set(get_stage(raw['stage'])['parts']) | set(get_stage(raw['stage'], mode='deep')['parts'])
+            if type(raw.get('part')) is str and raw['part'] in parts:
+                diagnostic['part'] = raw['part']
+        allowed_issues = {'citation_reference', 'no_usable_search_evidence', 'other_provider',
+                          'line_floor', 'repeated_lines', 'url_policy', 'evidence_floor',
+                          'evidence_structure', 'directions', 'company_floor', 'company_grounding',
+                          'check_floor', 'check_grounding', 'scores', 'other_contract',
+                          'json_parse', 'output_token_limit', 'incomplete_output',
+                          'prior_context_bound', 'context', 'output_bound', 'output_serialization'}
+        diagnostic['issues'] = [issue for issue in raw.get('issues', [])
+                                if type(issue) is str and issue in allowed_issues][:8] if isinstance(raw.get('issues'), list) else []
+        for name in ('http_status', 'elapsed_ms', 'line_count', 'min_lines', 'evidence_count',
+                     'min_evidence_urls', 'query_count', 'successful_queries', 'failed_queries'):
+            maximum = 599 if name == 'http_status' else 7_200_000 if name == 'elapsed_ms' else 10_000
+            minimum = 100 if name == 'http_status' else 0
+            if type(raw.get(name)) is int and minimum <= raw[name] <= maximum:
+                diagnostic[name] = raw[name]
+        if type(raw.get('operation')) is str and raw['operation'] in {'search', 'chat'}:
+            diagnostic['operation'] = raw['operation']
+        with self.session() as session:
+            state = json.loads(session.read())
+            target = next((row for row in state.get('REPORT_REQUESTS', [])
+                           if isinstance(row, dict) and row.get('engine') == ENGINE
+                           and valid_request(row) and report_id(row['id']) == result.get('id')), None)
+            if target is None:
+                return False
+            target['lastDiagnostic'] = diagnostic
+            self._save(session, state)
+        return True
+
     def schedule_monthly(self, now=None):
         """Schedule at most one current-month report per canonical workspace.
 
