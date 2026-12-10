@@ -229,7 +229,7 @@ class ResearchCitationTests(unittest.TestCase):
                  ('来源[bad]', 'citation_malformed_marker'), ('来源:1亿元', 'citation_unbound_before_unit'),
                  ('[附注：来源:1]', 'citation_unbound_in_bracket'),
                  ('来源1《公报》', 'citation_unbound_before_annotation'),
-                 ('来源1显示数据', 'citation_unbound_before_word'),
+                 ('来源1片段', 'citation_unbound_before_word'),
                  ('来源(1', 'citation_unbound_parenthesized'),
                  ('来源:\n1', 'citation_unbound_multiline'),
                  ('claim （交通网络来源1）', 'citation_prior_label'),
@@ -435,6 +435,31 @@ class ResearchCitationTests(unittest.TestCase):
         self.assertEqual(len(transport.chats),1)
         self.assertEqual(out['metadata']['citation_frames'][0]['references'],[1])
         self.assertIn(ROOT+'only',out['text'])
+
+    def test_source_label_adjacent_to_prose_binds_only_the_explicit_source_id(self):
+        records = [evidence('one'), evidence('two')]
+        for tail in ('显示GDP增长5.9%', '披露投资100亿元', '为2025年公报', '的统计口径',
+                     '中列示347.2万人', '未披露投资额', '尚未核实', '以及来源2的原文',
+                     '和来源2的原文', '与来源2共同支持', 'shows growth of 5.9%'):
+            marker = 'Source1' if tail.startswith('shows') else '来源1'
+            raw = '2025年，' + marker + tail + '。'
+            with self.subTest(tail=tail):
+                bound, frame = bind_text(raw, records, 'economy', '经济总量')
+                self.assertEqual(frame['references'][0], 1)
+                self.assertNotIn(marker + tail, bound)
+                self.assertEqual(comparison_keys([bound], [frame]), comparison_keys([raw]))
+                self.assertIn(tail.replace('来源2', '经济总量来源2：'+records[1]['url']),
+                              bound.replace('(', '').replace(')', ''))
+        for text in ('来源1亿元', '来源1万元', '来源1.5', '来源1和2', '来源1与2亿元',
+                     '来源1号公司', '来源1家企业', '来源1个项目', '来源999显示增长',
+                     '来源1,999披露数据', '来源1,-2显示数据'):
+            with self.subTest(text=text), self.assertRaises(CitationError):
+                bind_text(text, records, 'economy', '经济总量')
+        # Model token patches can also fix a known explicit label followed by
+        # prose; the server preserves the following factual numbers byte-for-byte.
+        raw = '来源999显示2025年投资100亿元。'
+        revised = apply_citation_fixes(raw,[{'from':'来源999','to':'【来源:1】'}],records)
+        self.assertEqual(revised,'【来源:1】显示2025年投资100亿元。')
 
     def test_labeled_normalization_keeps_mixed_reference_order_and_rejects_old_labels(self):
         records=[evidence('one'),evidence('two')]
