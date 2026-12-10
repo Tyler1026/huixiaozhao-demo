@@ -224,7 +224,7 @@ class ResearchCitationTests(unittest.TestCase):
             self.assertEqual(str(caught.exception), 'research citation reference is invalid')
 
     def test_real_provider_unknown_reference_is_quality_and_safe_diagnostic(self):
-        transport = Transport([evidence('only')], [body('bad', '来源[999] SECRET_TEXT')])
+        transport = Transport([evidence('only')], [body('bad', '来源[999] SECRET_TEXT')] * 2)
         with self.assertRaises(provider.FullProviderError) as caught:
             live(transport).run_part('transport', '交通网络', {'city': 'OFFLINE城'}, {})
         self.assertEqual(caught.exception.failure_code, 'quality')
@@ -245,6 +245,35 @@ class ResearchCitationTests(unittest.TestCase):
         self.assertEqual(transport.chats[0]['messages'], transport.chats[1]['messages'][:-1])
         self.assertIn(records[0]['url'], parsed['text'])
         self.assertEqual(parsed['_citation_frame']['references'], [1])
+
+    def test_ordinary_research_repairs_citations_once_without_rewriting_facts(self):
+        stages = ('economy', 'population', 'transport', 'life', 'industry', 'competition', 'chain')
+        for stage in stages:
+            part = contract.get_stage(stage)['parts'][0]
+            with self.subTest(stage=stage):
+                records = [evidence('current-' + stage)]
+                transport = Transport([], [body('2025年投资100亿元', '【来源:999】'),
+                                           body('2025年投资100亿元', '【来源:1】')])
+                runner = live(transport)
+                result = runner._chat_part(stage, part, 'OFFLINE城', '', records)
+                parsed = runner._parse_part(stage, part, result, [], {})
+                self.assertEqual(len(transport.chats), 2)
+                self.assertEqual(transport.chats[0]['messages'], transport.chats[1]['messages'][:-1])
+                self.assertIn('2025年投资100亿元', parsed['text'])
+                self.assertEqual(parsed['_citation_frame']['sources'][0]['url'], records[0]['url'])
+                self.assertEqual(parsed['_citation_frame']['references'], [1])
+
+    def test_fiscal_citation_repair_rejects_changed_facts_and_stops_after_one_attempt(self):
+        original = body('2025年投资100亿元，仅适用制造业', '【来源:999】')
+        for revised in (body('2026年投资100亿元，仅适用制造业', '【来源:1】'),
+                        body('2025年投资200亿元，仅适用制造业', '【来源:1】'),
+                        body('2025年投资100亿元，适用全部企业', '【来源:1】'),
+                        original):
+            with self.subTest(revised=revised[:70]):
+                transport = Transport([], [original, revised])
+                with self.assertRaisesRegex(provider.FullProviderError, 'research citation reference is invalid'):
+                    live(transport)._chat_part('economy', '财政与投资', 'OFFLINE城', '', [evidence('fiscal')])
+                self.assertEqual(len(transport.chats), 2)
 
     def test_policy_citation_repair_cannot_change_facts_or_retry_without_bound(self):
         original = body('投资额100亿元', '【来源:999】')
@@ -276,7 +305,7 @@ class ResearchCitationTests(unittest.TestCase):
                           'competition', '竞对地区')
 
     def test_unbracketed_marker_in_provider_fails_as_safe_citation_quality(self):
-        transport = Transport([evidence('only')], [body('bad', '来源:1 SECRET_TEXT')])
+        transport = Transport([evidence('only')], [body('bad', '来源:1 SECRET_TEXT')] * 2)
         with self.assertRaises(provider.FullProviderError) as caught:
             live(transport).run_part('transport', '交通网络', {'city': 'OFFLINE城'}, {})
         self.assertEqual(caught.exception.failure_code, 'quality')
@@ -315,7 +344,7 @@ class ResearchCitationTests(unittest.TestCase):
         for text in (f'claim [1]({old["url"]})', f'claim 来源[1] {old["url"]}',
                      'claim （交通网络来源1）', 'claim （土地资源来源1）'):
             with self.subTest(text=text):
-                runner = live(Transport([], [text]))
+                runner = live(Transport([], [text, text]))
                 with self.assertRaisesRegex(provider.FullProviderError, 'research citation reference is invalid'):
                     runner._chat_part('transport', '土地资源', 'OFFLINE城', prior_text, [current])
         # An explicitly included original record with its excerpt is a real
