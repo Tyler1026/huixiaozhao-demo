@@ -14,7 +14,7 @@ PROGRESS_FIELDS = frozenset(('id', 'city', 'province', 'projectKey', 'by', 'ts',
     'claimTs', 'doneTs', 'progressTs', 'progressAt', 'activeMs', 'pendingIdleMs',
     'stallMs', 'gapMs', 'gapCount', 'etaMin', 'stageCur', 'stageDone', 'stageTotal',
     'stageName', 'engineStatus', 'failureCode',
-    'failReason', 'retryAt', 'stage', 'attempts', 'executionPolicy', 'pushed',
+    'failReason', 'retryAt', 'stage', 'attempts', 'executionPolicy', 'lastDiagnostic', 'pushed',
     'pushRequested', 'publicationSkipped', 'deliveryError', 'deliveryRetryAt'))
 STATIC_FIELDS = ('id', 'city', 'province', 'projectKey', 'by', 'ts', 'engine',
                  'engineReportId', 'scheduledMonth', 'autoPublish', 'pushed',
