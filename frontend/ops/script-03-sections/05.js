@@ -275,11 +275,15 @@ async function reportControl(id, version, operation, button, sources){
       return;
     }
     if(operation==='draft'){
-      var link=document.createElement('a');
+      if(typeof receipt.text!=='string'||!receipt.text.trim()){toast('草稿内容无效，请刷新报告任务后重试');return;}
       var url=URL.createObjectURL(new Blob([receipt.text],{type:'text/markdown;charset=utf-8'}));
-      link.href=url;link.download=id+'-招商研判草稿.md';
-      link.click();
-      setTimeout(function(){URL.revokeObjectURL(url);},1000);
+      var text=String(receipt.text||'');
+      openModal('已保存的研判草稿',
+        '<p>草稿仅包含已保存内容，待补小节会列在开头。</p>'+
+        (text.length>40000?'<p>当前预览前 40,000 字符，下载文件包含全部内容。</p>':'')+
+        '<pre style="white-space:pre-wrap;overflow:auto;max-height:60vh;font-size:12px">'+rrHtml(text.slice(0,40000))+'</pre>',
+        '<button onclick="closeModal()">关闭</button><a class="primary-button" href="'+rrHtml(url)+'" download="'+rrHtml(id+'-招商研判草稿.md')+'">下载当前研判草稿</a>',
+        function(){URL.revokeObjectURL(url);});
       return;
     }
     if(operation==='pause'){
