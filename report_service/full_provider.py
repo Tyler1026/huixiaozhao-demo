@@ -1437,6 +1437,10 @@ class FullLiveProvider:
                 text, frame = bind_text(parsed['text'], evidence, stage_id, part)
             except CitationError:
                 repair_research = stage_id in RESEARCH_STAGES
+                # An unsafe URL is a content failure, not a citation marker
+                # typo. Do not spend another model call trying to rewrite it.
+                if repair_research and contract._validate_urls(parsed['text']):
+                    raise FullProviderError('research citation reference is invalid', 'quality') from None
                 if not repair_research and (stage_id not in ENTERPRISE_STAGES or not part.startswith('候选池')):
                     raise FullProviderError('research citation reference is invalid', 'quality') from None
                 correction = {
