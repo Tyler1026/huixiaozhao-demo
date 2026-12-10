@@ -161,6 +161,10 @@ def _safe_provider_metrics(error):
               'synthesis_first_issue_line': 10_000}
     safe = {field: metrics[field] for field, limit in limits.items()
             if field in metrics and type(metrics[field]) is int and 0 <= metrics[field] <= limit}
+    from .full_citations import CITATION_DIAGNOSTICS
+    initial = metrics.get('citation_initial_reason')
+    if type(initial) is str and initial in CITATION_DIAGNOSTICS:
+        safe['citation_initial_reason'] = initial
     operation = metrics.get('operation')
     if type(operation) is str and operation in {'search', 'chat'}:
         safe['operation'] = operation
@@ -203,6 +207,10 @@ def _failure_diagnostics(error, phase, stage, part, definition=None, value=None,
                                    for index, item in enumerate(current)]
     elif phase == 'provider':
         diagnostic['issues'] = [_provider_issue(error)]
+        from .full_citations import CITATION_DIAGNOSTICS
+        reason = getattr(error, 'diagnostic_reason', None)
+        if type(reason) is str and reason in CITATION_DIAGNOSTICS:
+            diagnostic['citation_reason'] = reason
         diagnostic.update(_safe_provider_metrics(error))
     elif phase == 'output':
         diagnostic['issues'] = ['output_bound'] if isinstance(error, ValueError) and str(error) == 'provider output exceeds bound' else ['output_serialization']

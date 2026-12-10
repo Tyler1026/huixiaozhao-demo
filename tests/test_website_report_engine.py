@@ -80,11 +80,15 @@ class WebsiteEngineTests(unittest.TestCase):
         self.queue.ingest()
         result = {'id': report_id(self.request['id']), 'code': 'upstream',
                   'diagnostics': {'phase': 'provider', 'stage': 'chain', 'part': '补链强链方向',
-                                  'issues': ['other_provider'], 'operation': 'chat', 'http_status': 502}}
+                                  'issues': ['other_provider'], 'operation': 'chat', 'http_status': 502,
+                                  'citation_reason': 'citation_repair_prose_changed',
+                                  'citation_initial_reason': 'citation_unknown_url'}}
         self.assertTrue(self.queue.record_worker_result(result))
         self.queue.mirror()
         saved = self.read()['REPORT_REQUESTS'][0]['lastDiagnostic']
         self.assertEqual((saved['stage'], saved['part'], saved['http_status']), ('chain', '补链强链方向', 502))
+        self.assertEqual(saved['citation_reason'], 'citation_repair_prose_changed')
+        self.assertEqual(saved['citation_initial_reason'], 'citation_unknown_url')
         before = self.read()
         self.assertFalse(self.queue.record_worker_result(dict(result, id='f' * 64)))
         self.assertEqual(self.read(), before)
@@ -107,7 +111,8 @@ class WebsiteEngineTests(unittest.TestCase):
             'diagnostics': {'phase': 'SECRET', 'stage': 'PRIVATE', 'part': 'PRIVATE',
                             'message': 'SECRET', 'url': 'https://private.test/SECRET', 'token': 'SECRET',
                             'issues': ['citation_reference', 'SECRET'], 'http_status': True,
-                            'elapsed_ms': -1, 'operation': 'SECRET'}})
+                            'elapsed_ms': -1, 'operation': 'SECRET',
+                            'citation_reason': 'SECRET', 'citation_initial_reason': 'PRIVATE'}})
         saved = self.read()['REPORT_REQUESTS'][0]['lastDiagnostic']
         self.assertEqual(saved['issues'], ['citation_reference'])
         self.assertNotIn('SECRET', json.dumps(saved))
