@@ -14,7 +14,7 @@ import time
 
 from .auth import AuthError, _cookie_token, _token_digest, require_session
 
-FORMAT = 1  # Bump when the persisted projection contract changes.
+FORMAT = 2  # Includes task-specific failure diagnostics in incremental progress.
 _SCHEMA_READY = False
 _STARTUP_READY = False
 _warn_lock = threading.Lock()

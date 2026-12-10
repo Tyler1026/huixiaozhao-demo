@@ -51,6 +51,17 @@ class SyncTransportTests(unittest.TestCase):
         state['PROJECTS']['team']['kb'][0]['known'].append('new verified material')
         self.assertNotEqual(business_version(state), version)
 
+    def test_failure_diagnostic_reaches_incremental_poll_without_full_workspace_reload(self):
+        state = compact_view(sample())
+        version = business_version(state)
+        diagnostic = {'code': 'upstream', 'stage': 'chain', 'part': '补链强链方向', 'http_status': 502}
+        state['REPORT_REQUESTS'][0]['lastDiagnostic'] = diagnostic
+        progress = status_view(state, version)
+        self.assertFalse(progress['changed'])
+        self.assertEqual(progress['requests'][0]['lastDiagnostic'], diagnostic)
+        progress['requests'][0]['lastDiagnostic']['http_status'] = 503
+        self.assertEqual(diagnostic['http_status'], 502)
+
     def test_new_jobs_publication_and_reset_invalidate_business(self):
         for change in ('new_job', 'published', 'reset', 'artifact'):
             with self.subTest(change=change):
