@@ -154,7 +154,8 @@ test('session service outage does not unlock cached workspace, successful cookie
 
 test('expired sync logs out before rendering and logout waits for server revocation', async () => {
   const h = harness(); h.ctx._authAccept(auth()); h.ctx.PROJECTS = {'team-a': {}};
-  assert.throws(() => h.ctx._authReadSync(response(401, {})), /登录已过期/);
+  h.queue.push(response(401, {ok: false}));
+  await assert.rejects(h.ctx._authReadSync(response(401, {})), /登录已过期/);
   assert.equal(h.ctx.AUTH, null);
   h.ctx._authAccept(auth());
   h.queue.push(response(503, {ok: false, error: 'unavailable', message: '退出服务暂时不可用'}));
@@ -162,6 +163,91 @@ test('expired sync logs out before rendering and logout waits for server revocat
   h.queue.push(response(200, {ok: true})); await h.ctx.logout(); assert.equal(h.ctx.AUTH, null);
   assert.equal(h.calls.at(-1).url, '/api/auth/logout');
 });
+
+for (const app of ['index', 'ops']) {
+  test(app + ': late unauthorized response cannot clear a new login, even for the same user', async () => {
+    const h = harness(app); h.ctx._authAccept(auth());
+    let finish; h.queue.push(() => new Promise(resolve => {finish = resolve;}));
+    const request = h.ctx._authJson('/api/protected').catch(error => error);
+    h.ctx._authAccept(auth());
+    finish(response(401, {ok:false})); await request;
+    assert.equal(h.ctx.AUTH.user, 'member'); assert.equal(h.calls.length, 1);
+  });
+  test(app + ': late session probe success or rejection cannot replace a new login', async () => {
+    for (const status of [200, 401, 503]) {
+      const h = harness(app); let finish;
+      h.queue.push(() => new Promise(resolve => {finish = resolve;}));
+      const request = h.ctx.loadAuth();
+      h.ctx._authAccept(auth({user:'new-session'}));
+      finish(response(status, {ok:status===200, authenticated:true, auth:auth({user:'old-session'})}));
+      await request; assert.equal(h.ctx.AUTH.user, 'new-session'); assert.equal(h.ctx._authState, 'ready');
+    }
+  });
+  test(app + ': one protected 401 rechecks the server without retrying a write or clearing live data', async () => {
+    const h = harness(app); h.ctx._authAccept(auth()); h.ctx.PROJECTS = {saved:{}};
+    h.queue.push(response(401, {ok:false}), response(200, {ok:true,authenticated:true,auth:auth()}));
+    await assert.rejects(h.ctx._authJson('/api/protected', {value:'write'}));
+    assert.equal(h.ctx.AUTH.user, 'member'); assert.ok(h.ctx.PROJECTS.saved);
+    assert.deepEqual(h.calls.map(call=>call.url), ['/api/protected', '/api/auth/session']);
+    assert.equal(h.calls[1].options.credentials, 'same-origin'); assert.equal(h.calls[1].options.cache, 'no-store');
+    assert.equal(h.calls[1].options.method, undefined);
+  });
+  test(app + ': confirmed expiration and a different cookie identity clear the workspace', async () => {
+    for (const probe of [response(401, {ok:false}), response(200, {ok:true,authenticated:false}), response(200, {ok:true,authenticated:true,auth:auth({user:'other'})})]) {
+      const h = harness(app); h.ctx._authAccept(auth()); h.ctx.PROJECTS = {private:{}};
+      h.queue.push(response(401, {ok:false}), probe);
+      await assert.rejects(h.ctx._authJson('/api/protected'));
+      assert.equal(h.ctx.AUTH, null); assert.deepEqual(Object.keys(h.ctx.PROJECTS), []);
+    }
+  });
+  test(app + ': unverifiable authentication stays retryable and rejects the operation', async () => {
+    for (const probe of [response(503, {ok:false}), () => Promise.reject(new Error('offline')), response(200, {ok:true})]) {
+      const h = harness(app); h.ctx._authAccept(auth());
+      h.queue.push(response(401, {ok:false}), probe);
+      await assert.rejects(h.ctx._authJson('/api/protected'));
+      assert.equal(h.ctx.AUTH.user, 'member');
+    }
+  });
+  test(app + ': concurrent unauthorized responses share a single session recheck', async () => {
+    const h = harness(app); h.ctx._authAccept(auth()); let finish;
+    h.queue.push(response(401, {ok:false}), response(401, {ok:false}), () => new Promise(resolve=>{finish=resolve;}));
+    const one=h.ctx._authJson('/api/one').catch(error=>error), two=h.ctx._authJson('/api/two').catch(error=>error);
+    await flush(); assert.equal(h.calls.length, 3);
+    h.ctx._authAccept(auth({user:'new-session'}));
+    finish(response(401, {ok:false})); await Promise.all([one,two]);
+    assert.equal(h.ctx.AUTH.user, 'new-session');
+  });
+  test(app + ': timed-out request ignores a late 401', async () => {
+    const h = harness(app); h.ctx._authAccept(auth()); let finish;
+    h.queue.push(() => new Promise(resolve=>{finish=resolve;}));
+    const pending=h.ctx._authJson('/api/protected').catch(error=>error);
+    await h.timer(20000); await pending;
+    finish(response(401, {ok:false})); await flush();
+    assert.equal(h.ctx.AUTH.user, 'member'); assert.equal(h.calls.length, 1);
+  });
+  test(app + ': sync 401 keeps a live session but never applies the rejected response', async () => {
+    const h = harness(app); h.ctx._authAccept(auth());
+    h.queue.push(response(200, {ok:true,authenticated:true,auth:auth()}));
+    await assert.rejects(h.ctx._authReadSync(response(401, {})));
+    assert.equal(h.ctx.AUTH.user, 'member'); assert.equal(h.calls.length, 1);
+  });
+  test(app + ': session verification times out without logging out or replaying the operation', async () => {
+    const h = harness(app); h.ctx._authAccept(auth()); let finish;
+    h.queue.push(response(401, {ok:false}), () => new Promise(resolve=>{finish=resolve;}));
+    const pending=h.ctx._authJson('/api/protected', {write:true}).catch(error=>error);
+    await flush(); await h.timer(8000); await pending;
+    finish(response(401, {ok:false})); await flush();
+    assert.equal(h.ctx.AUTH.user, 'member'); assert.equal(h.calls.length, 2);
+  });
+  test(app + ': stale successful business response is rejected after account change', async () => {
+    const h = harness(app); h.ctx._authAccept(auth()); let finish;
+    h.queue.push(() => new Promise(resolve=>{finish=resolve;}));
+    const pending=h.ctx._authJson('/api/protected');
+    h.ctx._authAccept(auth({user:'new-session'})); finish(response(200, {ok:true,private:'old'}));
+    await assert.rejects(pending, /会话已变化/);
+    assert.equal(h.ctx.AUTH.user, 'new-session');
+  });
+}
 
 test('join retains old memberships and refreshes the new active workspace only after confirmation', async () => {
   const h = harness(); h.ctx._authAccept(auth()); h.input('joinInviteCode', 'NEXT_SYNTHETIC'); h.input('joinInviteError');

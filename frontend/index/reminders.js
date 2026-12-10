@@ -103,7 +103,7 @@ function reminderRequest(path,body,state){
     return response.json().catch(function(){throw new Error('提醒服务响应异常，请重试');}).then(function(data){
       if(response.ok!==true||!data||data.ok!==true){
         var error=new Error(data&&data.message||'提醒服务暂时不可用，请重试');error.status=response.status;
-        if(response.status===401&&reminderCurrent(state)&&state.latestRequest===sequence&&typeof _authForget==='function'){_authForget();if(typeof render==='function')render();}
+        if(response.status===401&&reminderCurrent(state)&&state.latestRequest===sequence)return _authConfirmUnauthorized(state.context.epoch,state.context.accountId).then(function(expired){error.message=expired?'登录已过期，请重新登录':'登录状态暂未确认，请重新加载提醒';throw error;});
         throw error;
       }
       if(!reminderCurrent(state)||state.latestRequest!==sequence)return null;

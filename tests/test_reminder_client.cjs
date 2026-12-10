@@ -34,7 +34,8 @@ function boot(){
     const data={ok:true,requestId:body.requestId||query.get('requestId'),accountId:'alice',accountEpoch:'server-alice-1',projectKey:body.projectKey||query.get('projectKey'),workspaceId:'parent',version,preferences:clone(preferences),notifications:clone(notifications),...overrides};
     return {ok:true,status:200,json:async()=>data};
   }
-  vm.createContext(c);vm.runInContext(identityCode+'\n'+moduleCode+'\n'+settingsCode+'\n'+notifCode,c);
+  const verificationCode=auth.slice(auth.indexOf('function _authContextCurrent('),auth.indexOf('function _authJson('));
+  vm.createContext(c);vm.runInContext(verificationCode+'\n'+identityCode+'\n'+moduleCode+'\n'+settingsCode+'\n'+notifCode,c);
   return {c,calls,toasts,modals,dom,timers,response,setTransport:x=>transport=x,preferences:()=>clone(preferences),setNotifications:x=>notifications=clone(x)};
 }
 test('real settings page renders server-backed controls and explicit notification scope',async()=>{
@@ -44,6 +45,16 @@ test('real settings page renders server-backed controls and explicit notificatio
   assert.match(e.dom.root.innerHTML,/onclick="reminderSave\(\)"/);
   assert.match(e.dom.root.innerHTML,/账号全部工作区通用/);assert.match(e.dom.root.innerHTML,/首次启用从次日开始/);
   assert.doesNotMatch(e.dom.root.innerHTML,/toast\('提醒偏好已保存'\)/);
+});
+for(const live of [true,false])test('reminder 401 rechecks authentication before '+(live?'preserving':'clearing')+' the session',async()=>{
+  const e=boot();await e.c.reminderLoad();const before=e.c.REMINDER_STATE;
+  e.setTransport(request=>request.url==='/api/auth/session'
+    ?{ok:live,status:live?200:401,json:async()=>({ok:live,authenticated:live,auth:{user:'alice',scope:'project'}})}
+    :{ok:false,status:401,json:async()=>({ok:false})});
+  assert.equal(await e.c.reminderLoad(true),false);
+  assert.deepEqual(e.calls.slice(1).map(request=>request.url.split('?')[0]),['/api/reminders','/api/auth/session']);
+  if(live){assert.equal(e.c.AUTH.user,'alice');assert.equal(e.c.REMINDER_STATE,before);assert.match(before.error,/暂未确认/);}
+  else{assert.equal(e.c.AUTH,null);assert.equal(e.c.REMINDER_STATE,null);}
 });
 test('all false are posted, acknowledged, redrawn and reloaded unchanged',async()=>{
   const e=boot();await e.c.reminderLoad();for(const key of ['statusChanges','overdue','dailyDigest'])e.c.reminderEdit(key,false);

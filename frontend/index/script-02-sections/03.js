@@ -212,35 +212,75 @@ function _authAccept(auth){
   return AUTH;
 }
 function _authForget(){_authEpoch++;AUTH=null;_authState='anonymous';_authResetView();try{localStorage.removeItem('hxz_kb_selection_v1');}catch(_){}}
+// A delayed response belongs to the session that issued it, not a newer login.
+function _authContextCurrent(epoch,user){return epoch===_authEpoch&&user===(AUTH&&AUTH.user||null);}
+function _authConfirmUnauthorized(epoch,user){
+  if(!_authContextCurrent(epoch,user)||!AUTH)return Promise.resolve(false);
+  var previous=_authConfirmUnauthorized.pending;
+  if(previous&&previous.epoch===epoch&&previous.user===user)return previous.promise;
+  var check={epoch:epoch,user:user},controller=typeof AbortController!=='undefined'?new AbortController():null,timer;
+  var scope=AUTH.scope,options={credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}};
+  if(controller)options.signal=controller.signal;
+  // Recheck only authentication; never repeat the rejected business operation.
+  var network=Promise.resolve().then(function(){return fetch('/api/auth/session',options);}).then(function(response){
+    if(response.status===401)return true;
+    if(response.ok===false)return false;
+    return response.json().then(function(data){
+      if(!data||data.ok!==true)return false;
+      if(data.authenticated===false)return true;
+      return data.authenticated===true&&data.auth&&typeof data.auth.user==='string'&&
+        (data.auth.user!==user||data.auth.scope!==scope);
+    });
+  });
+  var deadline=new Promise(function(resolve){timer=setTimeout(function(){if(controller)controller.abort();resolve(false);},8000);});
+  check.promise=Promise.race([network,deadline]).catch(function(){return false;}).then(function(expired){
+    clearTimeout(timer);
+    if(_authConfirmUnauthorized.pending===check)_authConfirmUnauthorized.pending=null;
+    if(expired&&_authContextCurrent(epoch,user)){_authForget();if(typeof render==='function')render();return true;}
+    return false;
+  });
+  _authConfirmUnauthorized.pending=check;
+  return check.promise;
+}
 function _authJson(path,body){
+  var epoch=_authEpoch,user=AUTH&&AUTH.user||null,active=true;
+  var credentialAction=path==='/api/auth/login'||path==='/api/auth/register';
   var controller=typeof AbortController!=='undefined'?new AbortController():null;
   var timer;
   var options={credentials:'same-origin',headers:{'Accept':'application/json'}};
+  if(path==='/api/auth/session')options.cache='no-store';
   if(body!==undefined){options.method='POST';options.headers['Content-Type']='application/json';options.body=JSON.stringify(body);}
   if(controller)options.signal=controller.signal;
   var request=fetch(path,options).then(function(response){
-    return response.json().catch(function(){throw new Error('服务响应异常，请重试');}).then(function(data){
+    return response.json().catch(function(){if(response.status===401)return {ok:false};throw new Error('服务响应异常，请重试');}).then(function(data){
+      if(!active||!credentialAction&&!_authContextCurrent(epoch,user))throw new Error('会话已变化，请重试');
       if(response.ok===false||!data||data.ok!==true){
         var error=new Error(data&&data.message||'服务暂时不可用，请稍后重试');error.status=response.status;error.code=data&&data.error;
-        if(response.status===401&&path!=='/api/auth/login'&&path!=='/api/auth/register'&&path!=='/api/auth/session'){_authForget();if(typeof render==='function')render();}
+        if(response.status===401&&!credentialAction&&path!=='/api/auth/session')return _authConfirmUnauthorized(epoch,user).then(function(expired){
+          error.message=expired?'登录已过期，请重新登录':'登录状态暂未确认，请重试本次操作';throw error;
+        });
         throw error;
       }
       return data;
     });
   });
-  var deadline=new Promise(function(_,reject){timer=setTimeout(function(){if(controller)controller.abort();reject(new Error('请求超时，请重试'));},20000);});
-  return Promise.race([request,deadline]).then(function(data){clearTimeout(timer);return data;},function(error){clearTimeout(timer);throw error;});
+  var deadline=new Promise(function(_,reject){timer=setTimeout(function(){active=false;if(controller)controller.abort();reject(new Error('请求超时，请重试'));},20000);});
+  return Promise.race([request,deadline]).then(function(data){active=false;clearTimeout(timer);return data;},function(error){active=false;clearTimeout(timer);throw error;});
 }
 function loadAuth(){
   if(_authPending)return _authPending;
+  var epoch=_authEpoch,user=AUTH&&AUTH.user||null;
   _purgeAuthCache();_authState='checking';
-  _authPending=_authJson('/api/auth/session').then(function(data){
+  var pending=_authJson('/api/auth/session').then(function(data){
+    if(!_authContextCurrent(epoch,user))return;
     if(data.authenticated!==true)throw Object.assign(new Error('请登录'),{status:401});
     _authAccept(data.auth);
   }).catch(function(error){
+    if(!_authContextCurrent(epoch,user))return;
     if(error.status===401){_authForget();}else{AUTH=null;_authResetView();_authState='unavailable';_authError=error.message;}
-  }).then(function(){_authPending=null;if(typeof render==='function')render();});
-  return _authPending;
+  }).then(function(){if(_authPending===pending)_authPending=null;if(typeof render==='function')render();});
+  _authPending=pending;
+  return pending;
 }
 function logout(){
   if(logout._pending)return logout._pending;
@@ -267,7 +307,7 @@ function _projectWorkspaceId(parentKey){
   return authorized||AUTH&&AUTH.projKey||null;
 }
 function _authReadSync(response){
-  if(response.status===401){_authForget();render();throw new Error('登录已过期，请重新登录');}
+  if(response.status===401)return _authConfirmUnauthorized(_authEpoch,AUTH&&AUTH.user||null).then(function(expired){throw new Error(expired?'登录已过期，请重新登录':'登录状态暂未确认，请重试本次同步');});
   if(response.ok===false)throw new Error('工作区暂时不可用');
   return response.json();
 }
