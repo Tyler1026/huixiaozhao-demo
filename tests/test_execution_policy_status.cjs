@@ -50,6 +50,14 @@ test('search payment failure identifies the service needing account action', () 
   const value=row();value.lastDiagnostic={code:'configuration',operation:'search',http_status:402};
   const {c}=harness([value]);assert.match(c.rrPanel(),/检索服务额度或付费状态需处理，恢复后再接续/);
 });
+test('running report exposes historical retry details without pausing or leaking unknown reasons', () => {
+  const value=row('running');value.lastDiagnostic={stage:'economy',part:'财政与投资',code:'quality',issues:['citation_reference'],citation_initial_reason:'citation_out_of_range',citation_reason:'citation_repair_prose_changed'};
+  const {c}=harness([value]);const html=c.rrProgress(value);
+  assert.match(html,/上次重试诊断（历史记录）/);assert.match(html,/来源编号超出本次列表/);
+  assert.match(html,/引用修正改变了正文，已拒绝保存/);
+  value.lastDiagnostic.citation_reason='SECRET';value.lastDiagnostic.citation_initial_reason='SECRET';
+  assert.doesNotMatch(c.rrProgress(value),/SECRET/);
+});
 test('stale policy snapshots cannot restart held work; newer explicit continue can', () => {
   for (const status of ['paused', 'pause_requested']) {
     const {c} = harness([row(status)]);

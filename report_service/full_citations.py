@@ -27,12 +27,16 @@ _URL_END = r'(?=$|[\s<>"\'()\[\]{}，；。！？：、）】]|[.!?](?=$|\s))'
 _UNBOUND_SOURCE_NUMBER = re.compile(
     r'(?<![A-Za-z0-9_])(?:来源|sources?)\s*[:：]?\s*(?:[（(]\s*)?'
     r'(?!\d{4}\s*年)[-+−]?\d', re.I)
+CITATION_DIAGNOSTICS = frozenset({'citation_unknown_url', 'citation_unsafe_link',
+    'citation_prior_label', 'citation_unmarked_number', 'citation_malformed_marker',
+    'citation_out_of_range', 'citation_unbound_marker', 'citation_repair_prose_changed'})
 
 
 class CitationError(ValueError):
     """Static exception text: never include source or model content."""
 
-    def __init__(self):
+    def __init__(self, reason=None):
+        self.reason = reason if type(reason) is str and reason in CITATION_DIAGNOSTICS else None
         super().__init__('research citation reference is invalid')
 
 
@@ -183,7 +187,7 @@ def bind_text(text, evidence, stage, part):
     # prior-stage URL is not authority to use it in this call's source frame.
     for link in re.finditer(r'(?<!\\)\[[^\]\n]*\]\(\s*<?([^\s)>]+)', text):
         if not re.match(r'https://', link.group(1), re.I):
-            raise CitationError()
+            raise CitationError('citation_unsafe_link')
     urls = {source['url']: source['number'] for source in reversed(sources)}
     exact_url = re.compile('(?:' + '|'.join(re.escape(url) for url in sorted(urls, key=len, reverse=True))
                            + ')' + _URL_END) if urls else None
@@ -193,7 +197,7 @@ def bind_text(text, evidence, stage, part):
             continue
         match = exact_url.match(text, start.start()) if exact_url else None
         if match is None:
-            raise CitationError()
+            raise CitationError('citation_unknown_url')
         explicit_urls.append(urls[match.group(0)])
         url_spans.append(match.span())
     masked = list(text)
@@ -203,7 +207,7 @@ def bind_text(text, evidence, stage, part):
     parts = _part_names() | {part}
     if re.search('(?:' + '|'.join(re.escape(name) for name in parts)
                  + r')(?:[·._:#-][A-Za-z0-9]+)?来源[0-9]+', masked):
-        raise CitationError()
+        raise CitationError('citation_prior_label')
     protected = url_spans + [match.span() for match in _LINK.finditer(text)]
     used = []
     expanded = set()
@@ -222,14 +226,16 @@ def bind_text(text, evidence, stage, part):
         numeric = bool(re.match(r'[-+]?\d', numbers))
         if not marked and not numeric:
             return match.group(0)
-        if not marked or not _NUMBERS.fullmatch(numbers):
-            raise CitationError()
+        if not marked:
+            raise CitationError('citation_unmarked_number')
+        if not _NUMBERS.fullmatch(numbers):
+            raise CitationError('citation_malformed_marker')
         try:
             indexes = [int(number) for number in re.split(r'\s*[,，、;；]\s*', numbers)]
         except ValueError:
             raise CitationError() from None
         if any(number > len(sources) for number in indexes):
-            raise CitationError()
+            raise CitationError('citation_out_of_range')
         resolved_spans.append((prefix.start() if prefix else match.start(), match.end()))
         used.extend(indexes)
         labels = []
@@ -253,7 +259,7 @@ def bind_text(text, evidence, stage, part):
     if (_UNBOUND_SOURCE_NUMBER.search(''.join(unbound))
             or re.search(r'(?:来源|sources?)\s*[:：]?\s*[\[【]|(?<!\\)[\[【]\s*(?:来源|sources?\b|[-+]?\d)',
                          remaining, re.I)):
-        raise CitationError()
+        raise CitationError('citation_unbound_marker')
     frame = {'version': 1, 'stage': stage, 'part': part, 'sources': sources,
              'references': used, 'explicit_url_references': explicit_urls,
              'model_text_sha256': _digest(text), 'bound_text_sha256': _digest(bound),

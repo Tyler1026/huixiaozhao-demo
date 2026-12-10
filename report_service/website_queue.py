@@ -439,6 +439,10 @@ class WebsiteQueue:
                           'prior_context_bound', 'context', 'output_bound', 'output_serialization'}
         diagnostic['issues'] = [issue for issue in raw.get('issues', [])
                                 if type(issue) is str and issue in allowed_issues][:8] if isinstance(raw.get('issues'), list) else []
+        from .full_citations import CITATION_DIAGNOSTICS
+        for name in ('citation_reason', 'citation_initial_reason'):
+            if type(raw.get(name)) is str and raw[name] in CITATION_DIAGNOSTICS:
+                diagnostic[name] = raw[name]
         for name in ('http_status', 'elapsed_ms', 'line_count', 'min_lines', 'evidence_count',
                      'min_evidence_urls', 'query_count', 'successful_queries', 'failed_queries'):
             maximum = 599 if name == 'http_status' else 7_200_000 if name == 'elapsed_ms' else 10_000

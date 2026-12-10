@@ -182,7 +182,22 @@ function rrProgress(r){
       '<span>已产出章节 '+fd+' / '+ft+' · '+pct+'%</span>'+
       '<span><span id="rrLastUpd">'+(lastUpd||'')+'</span>'+(lastUpd?' · ':'')+rrHtml(eta)+'</span></div>'+
     rrIssuesBanner(r)+
+    (r.lastDiagnostic?'<details style="margin-top:8px"><summary>上次重试诊断（历史记录）</summary><p>'+rrHtml(rrDiagnosticInfo(r))+'</p></details>':'')+
     rrWaveRows(r)+'</div>';
+}
+function rrDiagnosticInfo(r){
+  var diagnostic=r.lastDiagnostic;
+  if(!diagnostic||typeof diagnostic!=='object')return '';
+  var text='最近失败：'+(diagnostic.stage||'未记录阶段')+' / '+(diagnostic.part||'未记录小节')+'；类别 '+(diagnostic.code||'未知')+'。';
+  if(Array.isArray(diagnostic.issues)&&diagnostic.issues.length)text+=' 校验原因 '+diagnostic.issues.join('、')+'。';
+  var reasons={citation_unknown_url:'链接未出现在本次来源列表',citation_unsafe_link:'链接不符合安全要求',citation_prior_label:'误用了前序章节来源标签',citation_unmarked_number:'裸数字引用缺少来源标记',citation_malformed_marker:'来源标记格式无效',citation_out_of_range:'来源编号超出本次列表',citation_unbound_marker:'来源标记未闭合或未绑定',citation_repair_prose_changed:'引用修正改变了正文，已拒绝保存'};
+  if(Object.prototype.hasOwnProperty.call(reasons,diagnostic.citation_initial_reason))text+=' 初次引用问题：'+reasons[diagnostic.citation_initial_reason]+'。';
+  if(Object.prototype.hasOwnProperty.call(reasons,diagnostic.citation_reason))text+=' 引用诊断：'+reasons[diagnostic.citation_reason]+'。';
+  if(Number.isSafeInteger(diagnostic.line_count)&&Number.isSafeInteger(diagnostic.min_lines))text+=' 正文 '+diagnostic.line_count+' 行，要求 '+diagnostic.min_lines+' 行。';
+  if(typeof diagnostic.http_status==='number')text+=' 上游状态 HTTP '+diagnostic.http_status+'。';
+  if(diagnostic.http_status===402)text+=' '+(diagnostic.operation==='search'?'检索服务':'上游服务')+'额度或付费状态需处理，恢复后再接续。';
+  if(diagnostic.operation)text+=' 操作 '+diagnostic.operation+'。';
+  return text;
 }
 function rrPolicyInfo(r){
   var causes={manual:'管理员请求暂停',wall_time_exhausted:'已到无人介入期限',task_work_exhausted:'已到全包工作时间上限',stage_work_exhausted:'已到本章工作时间上限',quality_repeated:'连续质量核验未通过',step_attempts_exhausted:'已到本步骤启动次数上限',report_retries_exhausted:'已到全包自动重试上限',configuration:'配置需要处理',artifact:'交付需要处理'};
@@ -197,14 +212,7 @@ function rrPolicyInfo(r){
   var attempts=number(u.attempts_total),retries=number(u.retries),work=number(u.work_seconds);
   if(attempts!==null&&retries!==null)text+=' 累计启动 '+attempts+' 次，自动重试 '+retries+' 次。';
   if(work!==null)text+=' 累计工作 '+Math.floor(work/60)+' 分钟。';
-  var diagnostic=r.lastDiagnostic;
-  if(diagnostic&&typeof diagnostic==='object'){
-    text+=' 最近失败：'+(diagnostic.stage||'未记录阶段')+' / '+(diagnostic.part||'未记录小节')+'；类别 '+(diagnostic.code||'未知')+'。';
-    if(Array.isArray(diagnostic.issues)&&diagnostic.issues.length)text+=' 校验原因 '+diagnostic.issues.join('、')+'。';
-    if(typeof diagnostic.http_status==='number')text+=' 上游状态 HTTP '+diagnostic.http_status+'。';
-    if(diagnostic.http_status===402)text+=' '+(diagnostic.operation==='search'?'检索服务':'上游服务')+'额度或付费状态需处理，恢复后再接续。';
-    if(diagnostic.operation)text+=' 操作 '+diagnostic.operation+'。';
-  }
+  text+=' '+rrDiagnosticInfo(r);
   return text+' 次数和工作时间受限，费用需另行核对。';
 }
 function rrIssuesBanner(r){

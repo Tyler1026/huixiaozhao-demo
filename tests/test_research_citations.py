@@ -223,6 +223,29 @@ class ResearchCitationTests(unittest.TestCase):
                 bind_text(text, [evidence('only')], 'transport', '交通网络')
             self.assertEqual(str(caught.exception), 'research citation reference is invalid')
 
+    def test_citation_diagnostic_reasons_are_static_and_preserve_safe_error_text(self):
+        cases = [('claim [1]', 'citation_unmarked_number'), ('来源[999]', 'citation_out_of_range'),
+                 ('来源[bad]', 'citation_malformed_marker'), ('来源:1', 'citation_unbound_marker'),
+                 ('claim （交通网络来源1）', 'citation_prior_label'),
+                 ('claim https://private.test/SECRET', 'citation_unknown_url'),
+                 ('[SECRET](javascript:alert)', 'citation_unsafe_link')]
+        for text, reason in cases:
+            with self.subTest(reason=reason), self.assertRaises(CitationError) as caught:
+                bind_text(text, [evidence('only')], 'transport', '交通网络')
+            self.assertEqual(caught.exception.reason, reason)
+            self.assertEqual(str(caught.exception), 'research citation reference is invalid')
+        self.assertIsNone(CitationError('SECRET').reason)
+
+    def test_failed_repair_retains_only_initial_and_final_static_reasons(self):
+        transport = Transport([], [body('SECRET100', '来源[999]'), body('SECRET200', '【来源:1】')])
+        with self.assertRaises(provider.FullProviderError) as caught:
+            live(transport)._chat_part('economy', '财政与投资', 'OFFLINE城', '', [evidence('SECRET')])
+        diagnostic = worker._failure_diagnostics(caught.exception, 'provider', 'economy', '财政与投资')
+        self.assertEqual(diagnostic['issues'], ['citation_reference'])
+        self.assertEqual(diagnostic['citation_initial_reason'], 'citation_out_of_range')
+        self.assertEqual(diagnostic['citation_reason'], 'citation_repair_prose_changed')
+        self.assertNotIn('SECRET', json.dumps(diagnostic))
+
     def test_real_provider_unknown_reference_is_quality_and_safe_diagnostic(self):
         transport = Transport([evidence('only')], [body('bad', '来源[999] SECRET_TEXT')] * 2)
         with self.assertRaises(provider.FullProviderError) as caught:

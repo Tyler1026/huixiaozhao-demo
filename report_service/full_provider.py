@@ -85,10 +85,11 @@ class FullProviderError(providers.ProviderError):
     VALID_CODES = frozenset({"configuration", "rate_limit", "timeout", "upstream", "quality"})
 
     def __init__(self, message, failure_code, *, safe_metrics=None, diagnostic_reason=None):
+        from .full_citations import CITATION_DIAGNOSTICS
         self.failure_code = failure_code
         self.safe_metrics = dict(safe_metrics) if isinstance(safe_metrics, dict) else {}
         self.diagnostic_reason = (diagnostic_reason if type(diagnostic_reason) is str and diagnostic_reason in
-                                  POLICY_DIAGNOSTICS | {'no_usable_search_evidence'} else None)
+                                  POLICY_DIAGNOSTICS | CITATION_DIAGNOSTICS | {'no_usable_search_evidence'} else None)
         super().__init__(message)
 
 
@@ -1435,14 +1436,14 @@ class FullLiveProvider:
             parsed = self._parse_part(stage_id, part, payload, evidence, None)
             try:
                 text, frame = bind_text(parsed['text'], evidence, stage_id, part)
-            except CitationError:
+            except CitationError as original_error:
                 repair_research = stage_id in RESEARCH_STAGES
                 # An unsafe URL is a content failure, not a citation marker
                 # typo. Do not spend another model call trying to rewrite it.
                 if repair_research and contract._validate_urls(parsed['text']):
-                    raise FullProviderError('research citation reference is invalid', 'quality') from None
+                    raise FullProviderError('research citation reference is invalid', 'quality', diagnostic_reason=original_error.reason) from None
                 if not repair_research and (stage_id not in ENTERPRISE_STAGES or not part.startswith('候选池')):
-                    raise FullProviderError('research citation reference is invalid', 'quality') from None
+                    raise FullProviderError('research citation reference is invalid', 'quality', diagnostic_reason=original_error.reason) from None
                 correction = {
                     'role': 'user',
                     'content': (
@@ -1460,10 +1461,12 @@ class FullLiveProvider:
                     if repair_research:
                         from .full_citations import citation_prose_lines
                         if citation_prose_lines(parsed['text']) != citation_prose_lines(revised['text']):
-                            raise CitationError()
+                            raise CitationError('citation_repair_prose_changed')
                     text, frame = bind_text(revised['text'], evidence, stage_id, part)
-                except CitationError:
-                    raise FullProviderError('research citation reference is invalid', 'quality') from None
+                except CitationError as repaired_error:
+                    raise FullProviderError('research citation reference is invalid', 'quality',
+                        diagnostic_reason=repaired_error.reason,
+                        safe_metrics={'citation_initial_reason': original_error.reason}) from None
             parsed['text'] = text
             return BoundPayload(json.dumps(parsed, ensure_ascii=False, allow_nan=False), frame)
         except Exception as exc:
