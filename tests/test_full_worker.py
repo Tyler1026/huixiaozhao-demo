@@ -160,6 +160,16 @@ class FullWorkerTests(unittest.TestCase):
         self.store = FullStore(self.path, stages=STAGES, backoff=(0, 0))
     def tearDown(self): self.tmp.cleanup()
 
+    def test_audit_batch_floor_diagnostic_accepts_only_the_fixed_count_message(self):
+        for category in ('economic','policy'):
+            error=FullProviderError(f'fact_check part {category} checks 2 < 9','quality')
+            diagnostic=_failure_diagnostics(error,'provider','fact_check','经济关键数字')
+            self.assertEqual(diagnostic['issues'],['check_floor'])
+            error=FullProviderError(f'fact_check part {category} checks 2 < 9 SECRET','quality')
+            diagnostic=_failure_diagnostics(error,'provider','fact_check','经济关键数字')
+            self.assertEqual(diagnostic['issues'],['other_provider'])
+            self.assertNotIn('SECRET',str(diagnostic))
+
     def test_hung_child_is_reaped_and_budget_exhausts(self):
         # A deliberately bounded test fixture, never the default service policy.
         self.store = FullStore(self.path, stages=STAGES, backoff=(0, 0), max_attempts=3)

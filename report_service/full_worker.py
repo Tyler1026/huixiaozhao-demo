@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import multiprocessing
 import os
+import re
 import threading
 import time
 
@@ -82,6 +83,8 @@ def _provider_issue(error):
         return 'evidence_floor'
     if message == 'research citation reference is invalid':
         return 'citation_reference'
+    if re.fullmatch(r'fact_check part (?:economic|policy) checks [0-9]+ < [0-9]+', message):
+        return 'check_floor'
     if message.startswith('prior context for stage'):
         return 'prior_context_bound'
     if message.startswith(('model output is not json', 'model json unparseable')) or 'non-object json' in message:

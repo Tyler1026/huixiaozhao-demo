@@ -192,6 +192,27 @@ class OpenAIAuxiliaryTests(unittest.TestCase):
             self.assertEqual(caught.exception.failure_code,'configuration')
             fetch.assert_not_called()
 
+    def test_reviewed_macro_original_is_available_to_economic_audit_but_not_policy_or_company_checks(self):
+        from report_service.full_provider import FullLiveProvider
+        from report_service.regional_sources import reviewed_sources
+        provider=self.provider();provider._openai_search_first=True
+        sources=reviewed_sources('浙江省湖州市','economy',datetime.date(2026,12,10))
+        url=sources[0]['url']
+        original='湖州市2025年GDP4452.8亿元、增长5.9%，一般公共预算收入389.50亿元。转引统计待原始公报核实。'*3
+        with patch('report_service.regional_sources.reviewed_sources',
+                   side_effect=lambda place,stage:sources if stage=='economy' else []) as catalog, \
+             patch.object(provider._auxiliary,'discover',return_value=[]), \
+             patch('backend.public_originals.fetch_public_originals',side_effect=lambda urls:[
+                 {'url':url,'text':original}] if url in urls else []):
+            runner=FullLiveProvider(provider)
+            macro=runner._gather_evidence('fact_check','经济关键数字','浙江省湖州市',{},mode='standard')
+            self.assertEqual(macro[0]['excerpt'],original)
+            self.assertEqual(macro[0]['retrieval'],'reviewed_public_original')
+            self.assertEqual(catalog.call_args.args,('浙江省湖州市','economy'))
+            for part in ('政策金额','五星企业信号'):
+                self.assertEqual(runner._gather_evidence('fact_check',part,'浙江省湖州市',{},mode='standard'),[])
+                self.assertEqual(catalog.call_args.args,('浙江省湖州市','fact_check'))
+
     def test_original_reader_rejects_private_resolution_and_non_government_host(self):
         with self.assertRaises(ValueError):_government_url('https://example.com/a')
         with patch('socket.getaddrinfo',return_value=[(2,1,6,'',('127.0.0.1',443))]):

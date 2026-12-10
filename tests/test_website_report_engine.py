@@ -105,6 +105,18 @@ class WebsiteEngineTests(unittest.TestCase):
         env.pop('OPENAI_API_KEY')
         self.assertIn('OPENAI_API_KEY',readiness(env)['missing'])
 
+    def test_policy_failure_codes_survive_mirroring_without_raw_policy_content(self):
+        from report_service.full_policy import POLICY_DIAGNOSTICS
+        self.queue.ingest()
+        for reason in POLICY_DIAGNOSTICS:
+            with self.subTest(reason=reason):
+                self.queue.record_worker_result({'id':report_id(self.request['id']), 'code':'quality',
+                    'diagnostics':{'phase':'provider','stage':'fact_check','part':'政策金额',
+                        'issues':[reason,'SECRET'],'message':'SECRET','url':'https://private.test/SECRET'}})
+                saved=self.read()['REPORT_REQUESTS'][0]['lastDiagnostic']
+                self.assertEqual(saved['issues'],[reason])
+                self.assertNotIn('SECRET',json.dumps(saved))
+
     def test_worker_diagnostic_drops_private_payloads_unknown_values_and_invalid_counts(self):
         self.queue.ingest()
         self.queue.record_worker_result({'id': report_id(self.request['id']), 'code': 'quality',
