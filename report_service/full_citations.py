@@ -279,9 +279,9 @@ def _normalize_labeled_sources(text, evidence):
 
 def bind_text(text, evidence, stage, part):
     original = text
-    if stage in RESEARCH_STAGES and isinstance(text, str) and isinstance(evidence, (list, tuple)):
+    if stage in CITATION_STAGES and isinstance(text, str) and isinstance(evidence, (list, tuple)):
         text = _normalize_labeled_sources(text, evidence)
-    bound, frame = _bind_text(text, evidence, stage, part)
+    bound, frame = _bind_text(text, evidence, stage, part, scope_text=original)
     if text != original:
         # Hash original model lines, not an intermediate syntax normalization.
         frame['model_text_sha256'] = _digest(original)
@@ -292,7 +292,7 @@ def bind_text(text, evidence, stage, part):
     return bound, frame
 
 
-def _bind_text(text, evidence, stage, part):
+def _bind_text(text, evidence, stage, part, *, scope_text=None):
     """Resolve explicit local references before a part can be committed.
 
     The new syntax is 【来源:1】; existing unambiguous 来源[1] and grouped
@@ -308,7 +308,7 @@ def _bind_text(text, evidence, stage, part):
     # Keep ordinary-research labels unchanged; scope enterprise labels to the
     # exact frozen call inputs, without trusting a model-supplied identifier.
     scope = (_digest({'stage': stage, 'part': part, 'evidence': evidence,
-                      'model_text_sha256': _digest(text)})
+                      'model_text_sha256': _digest(text if scope_text is None else scope_text)})
              if stage in ENTERPRISE_STAGES else None)
     sources = []
     try:

@@ -461,6 +461,34 @@ class ResearchCitationTests(unittest.TestCase):
         revised = apply_citation_fixes(raw,[{'from':'来源999','to':'【来源:1】'}],records)
         self.assertEqual(revised,'【来源:1】显示2025年投资100亿元。')
 
+    def test_enterprise_location_and_expansion_bind_prose_labels_in_one_call_with_original_scope(self):
+        from report_service.full_citations import _digest
+        records = [evidence('one'), evidence('two')]
+        for stage in ('enterprises_1','enterprises_2','enterprises_3'):
+            for part in ('落地情况','落地情况2','扩产信号'):
+                with self.subTest(stage=stage,part=part):
+                    original = body('2025年投资100亿元', '来源1显示原文；来源（2）')
+                    transport = Transport([], [original])
+                    payload = live(transport)._chat_part(stage,part,'OFFLINE城','',records)
+                    frame = payload.citation_frame
+                    expected = _digest({'stage':stage,'part':part,'evidence':records,
+                                        'model_text_sha256':_digest(original)})
+                    self.assertEqual(len(transport.chats),1)
+                    self.assertEqual(frame['scope_sha256'],expected)
+                    self.assertEqual(frame['model_text_sha256'],_digest(original))
+                    self.assertEqual(frame['references'],[1,2])
+                    bound = json.loads(payload)['text']
+                    self.assertIn('·'+expected[:16],bound)
+                    self.assertEqual(comparison_keys(bound.splitlines(),[frame]),
+                                     comparison_keys(original.splitlines()))
+        raw1='claim 来源1显示2025年投资100亿元。'
+        raw2='claim 来源[1]显示2025年投资100亿元。'
+        first=bind_text(raw1,records,'enterprises_1','落地情况')[1]
+        second=bind_text(raw2,records,'enterprises_1','落地情况')[1]
+        self.assertNotEqual(first['scope_sha256'],second['scope_sha256'])
+        with self.assertRaises(CitationError):
+            bind_text('claim 来源999显示投资额',records,'enterprises_1','落地情况')
+
     def test_labeled_normalization_keeps_mixed_reference_order_and_rejects_old_labels(self):
         records=[evidence('one'),evidence('two')]
         raw='投资100亿元 来源2。2025年产能 来源[1]。来源2：公开原文。'
