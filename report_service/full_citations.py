@@ -23,6 +23,15 @@ _INNER_PREFIX = re.compile(r'^(?:来源|sources?)\s*[:：]?\s*'
                            r'(?=[1-9][0-9]*(?:\s*[,，、;；]\s*[1-9][0-9]*)*$)', re.I)
 _INNER_MARKER = re.compile(r'^(?:来源|sources?\b)', re.I)
 _NUMBERS = re.compile(r'[1-9][0-9]*(?:\s*[,，、;；]\s*[1-9][0-9]*)*')
+# These are prose about an explicitly numbered source, not units following a
+# factual amount/count/year. Conjunctions need another explicit source label.
+_SOURCE_PROSE_TAIL = (r'(?:显示|披露|指出|列明|列示|记载|载明|说明|提及|提供|强调|提出|给出|表明|记述|称|'
+                      r'反映|描述|明确|记为|标注|共同|未|尚未|没有|并未|不含|不提供|仅|已|为|是|的|中|在|对|'
+                      r'(?:以及|和|及|与)(?=(?:来源|sources?))|(?:shows|states|indicates|reports)\b)')
+_LABELED_SOURCE = re.compile(
+    r'(?<![A-Za-z0-9_])(?:来源|sources?)[ \t]*[:：]?[ \t]*'
+    r'([1-9][0-9]*(?:[ \t]*[,，、;；][ \t]*[1-9][0-9]*)*)'
+    r'(?=$|[ \t,，;；:：。!！?？、)）\]】]|\.(?![0-9])|' + _SOURCE_PROSE_TAIL + ')', re.I)
 _LINK = re.compile(r'\[[^\]\n]*\]\(https?://[^\s()]+\)')
 _URL_END = r'(?=$|[\s<>"\'()\[\]{}，；。！？：、）】]|[.!?](?=$|\s))'
 _UNBOUND_SOURCE_NUMBER = re.compile(
@@ -84,8 +93,10 @@ def citation_prose_lines(text):
     text = _LINK.sub(citation_link, text)
     url = r'https?://[^\s<>"\'()（）\[\]{}，；。！？、]+'
     protected_url = r'https?://[^\s<>"\'()（）{}，；。！？、]+'
-    def remove_attributions(pattern, value, flags=0):
+    def remove_attributions(pattern, value, flags=0, protect_brackets=False):
         spans = [match.span() for match in re.finditer(protected_url, value, re.I)]
+        if protect_brackets:
+            spans += [match.span() for match in _BRACKETS.finditer(value)]
         return re.sub(pattern, lambda match: match.group() if any(
             start <= match.start() < end for start, end in spans) else '', value, flags=flags)
     label = ('(?:' + '|'.join(re.escape(name) for name in _part_names()) + r')来源[1-9][0-9]*'
@@ -94,6 +105,9 @@ def citation_prose_lines(text):
     text = remove_attributions(r'(?:来源|sources?)[ \t]*[：:][ \t]*' + url, text, flags=re.I)
     text = remove_attributions(r'(?:来源|sources?)[ \t]*[:：]?[ \t]*(?:\([ \t]*' + identifier
                   + r'[ \t]*\)|（[ \t]*' + identifier + r'[ \t]*）)', text, flags=re.I)
+    # Use the same explicit-label boundaries as binding. Preserve unit-bearing
+    # numbers and source-like URL substrings, including during patch comparison.
+    text = remove_attributions(_LABELED_SOURCE, text, protect_brackets=True)
     spans = []
     urls = [match.span() for match in re.finditer(protected_url, text, re.I)]
     for match in _BRACKETS.finditer(text):
@@ -227,9 +241,6 @@ def _normalize_labeled_sources(text, evidence):
     protected += [match.span() for match in re.finditer(r'https?://[^\s<>"\']+', text, re.I)]
     labels = '(?:' + '|'.join(re.escape(name) for name in _part_names()) + r')(?:[·._:#-][A-Za-z0-9]+)?来源[0-9]+'
     protected += [match.span() for match in re.finditer(labels, text)]
-    marker = re.compile(r'(?<![A-Za-z0-9_])(?:来源|sources?)[ \t]*[:：]?[ \t]*'
-                        r'([1-9][0-9]*(?:[ \t]*[,，、;；][ \t]*[1-9][0-9]*)*)'
-                        r'(?=$|[ \t,，;；:：。!！?？、)）\]】]|\.(?![0-9]))', re.I)
     def replace(match):
         if any(start <= match.start() < end for start, end in protected):
             return match.group(0)
@@ -242,7 +253,7 @@ def _normalize_labeled_sources(text, evidence):
         if any(number > len(evidence) for number in numbers):
             return match.group(0)
         return '【来源:' + match.group(1) + '】'
-    text = marker.sub(replace, text)
+    text = _LABELED_SOURCE.sub(replace, text)
     # An explicit source label followed by a complete parenthesized integer list
     # has the same meaning as 来源[1]. Never accept amounts, partial lists or dates.
     parenthesized = re.compile(r'(?<![A-Za-z0-9_])(?:来源|sources?)[ \t]*[:：]?[ \t]*'
