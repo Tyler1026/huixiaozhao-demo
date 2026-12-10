@@ -1047,10 +1047,11 @@ class FullLiveProvider:
                     result_counts['invalid_url_count'] += 1
                     continue
                 snippet = item.get('snippet')
+                from .evidence_excerpt import evidence_excerpt
                 entry = {
                     "url": url,
                     "title": item.get("title", ""),
-                    "excerpt": snippet[:providers.MAX_EVIDENCE_CHARS] if isinstance(snippet, str) else '',
+                    "excerpt": evidence_excerpt(snippet, query, place, providers.MAX_EVIDENCE_CHARS),
                     "source": self._source_of(url),
                     "published": item.get("published", "发布日期未知"),
                     "retrieved_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
