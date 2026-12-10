@@ -4,13 +4,14 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from docx import Document
 from report_service import full_contract as contract
 from report_service import full_provider as provider
 from report_service import full_worker as worker
 from report_service import providers
-from report_service.full_citations import CitationError, bind_text, comparison_keys
+from report_service.full_citations import CitationError, bind_text, comparison_keys, apply_citation_fixes
 from report_service.full_store import _checkpoint_issue
 from report_service.word_export import CHAPTER_ORDER, md_to_docx, build_compact_docx
 
@@ -351,10 +352,77 @@ class ResearchCitationTests(unittest.TestCase):
                 self.assertEqual(comparison_keys([bound],[frame]),comparison_keys([raw]))
         for marker in ('来源:0', '来源:-1', '来源:999', '来源:\n1', '来源:1亿元', '来源:1.5',
                        '来源:1,999bad', '来源:1,-2', '来源:1,2bad',
-                       '[附注：来源:1]', '[note: source:1]', '来源(1)', '来源：−1'):
+                       '[附注：来源:1]', '[note: source:1]', '来源：−1', '来源(1)亿元'):
             with self.subTest(marker=marker), self.assertRaises(CitationError):
                 bind_text(f'OFFLINE claim ({marker}).', [evidence('only')],
                           'competition', '竞对地区')
+
+    def test_explicit_parenthesized_and_colonless_bracketed_sources_bind_without_model_repair(self):
+        records = [evidence('one'), evidence('two')]
+        for marker in ('来源(1)', '来源（1）', 'source(1)', 'Sources（1,2）',
+                       '【来源1】', '[来源1,2]', '[source 1]', '【Sources2】'):
+            with self.subTest(marker=marker):
+                raw = '2025年投资100亿元；' + marker + '。'
+                bound, frame = bind_text(raw, records, 'economy', '经济总量')
+                self.assertTrue(frame['references'])
+                self.assertEqual(comparison_keys([bound], [frame]), comparison_keys([raw]))
+                self.assertIn('2025年投资100亿元', bound)
+        for marker in ('来源(0)', '来源(999)', '来源(1,-2)', '来源(1.5)', '来源(1\n)',
+                       '来源(1)亿元', '来源（1,2)', '来源（1）亿元'):
+            with self.subTest(marker=marker), self.assertRaises(CitationError):
+                bind_text(marker, records, 'economy', '经济总量')
+
+    def test_source_year_range_is_ordinary_unchanged_attribution_not_an_index(self):
+        for years in ('2023-2025年', '2023—2025年', '2023至2025年', '2023–2025年'):
+            raw = '资料来源：' + years + '湖州市统计公报。支持结论【来源:1】。'
+            bound, frame = bind_text(raw, [evidence('one')], 'economy', '经济总量')
+            self.assertIn('资料来源：' + years + '湖州市统计公报', bound)
+            self.assertEqual(frame['references'], [1])
+
+    def test_citation_patch_applies_only_explicit_attributions_and_preserves_every_other_byte(self):
+        records = [evidence('one')]
+        for token in ('来源[999]', '【来源:unknown】', '经济总量来源1：https://stats.gov.cn/old',
+                      '来源：https://stats.gov.cn/old'):
+            with self.subTest(token=token):
+                raw = '1. 2025年投资100亿元（' + token + '）。\n2. 风险仍待核实。'
+                result = apply_citation_fixes(raw, [{'from':token, 'to':'【来源:1】'}], records)
+                self.assertEqual(result, raw.replace(token, '【来源:1】'))
+                self.assertIn(records[0]['url'], bind_text(result, records, 'economy', '经济总量')[0])
+        for token in ('2025年', '100亿元', '[2025]', '[来源于2025年公报]',
+                      'https://stats.gov.cn/company', '[来源科技](https://stats.gov.cn/company)',
+                      '经济总量来源100亿元', '来源[1]额外正文'):
+            with self.subTest(token=token), self.assertRaises(CitationError):
+                apply_citation_fixes(token, [{'from':token, 'to':'【来源:1】'}], records)
+        for fixes in ([], [{'from':'来源[999]','to':'【来源:999】'}],
+                      [{'from':'来源[999]','to':'【来源:1】','text':'改写'}],
+                      [{'from':'来源[999]','to':'【来源:1】'}] * 33):
+            with self.subTest(fixes=str(fixes)[:80]), self.assertRaises(CitationError):
+                apply_citation_fixes('投资100亿元来源[999]', fixes, records)
+        # Replacements cannot silently alter a source-like substring in a
+        # business URL or replace one patch output a second time.
+        with self.assertRaises(CitationError):
+            apply_citation_fixes('企业 https://stats.gov.cn/来源[999]。来源[999]',
+                                 [{'from':'来源[999]','to':'【来源:1】'}], records)
+
+    def test_real_provider_consumes_one_bounded_patch_receipt_with_exact_source_frame(self):
+        runner = live(Transport([]))
+        original = body('2025年投资100亿元', '来源[999]')
+        replies = [json.dumps({'text':original}), json.dumps({'citation_fixes':[
+            {'from':'来源[999]', 'to':'【来源:1】'}]})]
+        with patch.object(runner._live, '_chat', side_effect=replies) as chat:
+            result = runner._chat_part('economy','经济总量','OFFLINE城','',[evidence('current')])
+        self.assertEqual(chat.call_count, 2)
+        self.assertIn('citation_fixes', chat.call_args_list[1].args[0][-1]['content'])
+        parsed = json.loads(result)
+        self.assertIn(ROOT+'current', parsed['text'])
+        self.assertIn('2025年投资100亿元', parsed['text'])
+        self.assertEqual(result.citation_frame['sources'][0]['url'], ROOT+'current')
+        for receipt in ({'citation_fixes':[{'from':'2025年','to':'【来源:1】'}]},
+                        {'citation_fixes':[], 'text':'不要采用'},
+                        {'citation_fixes':[{'from':'来源[999]','to':'【来源:999】'}]}):
+            with self.subTest(receipt=receipt), patch.object(runner._live,'_chat',side_effect=[
+                    json.dumps({'text':original}),json.dumps(receipt)]), self.assertRaises(provider.FullProviderError):
+                runner._chat_part('economy','经济总量','OFFLINE城','',[evidence('current')])
 
     def test_real_provider_binds_labeled_marker_without_spending_a_correction_call(self):
         transport = Transport([evidence('only')], [body('point', '来源:1')])
