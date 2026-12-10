@@ -1652,7 +1652,7 @@ function opsDemandResults(){
         '</div>'
       : rs ?
         '<div style="padding:12px 20px;background:#f9fafb;border-bottom:1px solid #f0f4ff">' +
-          '<div style="font-size:12px;color:#8492a6">'+_authEscape(topicScoreDisplay(p.topic,k))+'；需求尚未提交</div>' +
+          '<div style="font-size:12px;color:#8492a6">'+_authEscape(topicScoreDisplay(p.topic,k))+'；'+(p.submissionState==='submitted'?'已记录提交状态；回执待核对':'需求尚未提交')+'</div>' +
         '</div>'
       : '<div style="padding:12px 20px;background:#f9fafb;border-bottom:1px solid #f0f4ff">' +
           '<div style="font-size:12px;color:#b0bac8">尚未生成研判报告</div>' +

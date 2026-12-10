@@ -70,6 +70,20 @@ test('actual ops v2 card, progress, city badge and options share submitted effec
   assert.deepEqual(calls,{persist:0,render:0,network:0,analysis:0,toast:[]});
 });
 
+test('legacy committed demand without a receipt row never renders an unsubmitted caption',()=>{
+  const {c,demand,calls}=boot();
+  c.DEMANDS=[];
+  c.REPORTSTATE.demand={};
+  c.topicScoreDisplay=()=> '内容待核验';
+  const before=JSON.stringify(c.PROJECTS),html=c.opsDemandResults();
+  assert.equal(firstBadge(html),'确认需求');
+  assert.match(html,/内容待核验；已记录提交状态；回执待核对/);
+  assert.doesNotMatch(html,/需求尚未提交/);
+  assert.match(displayedSelect(html),/value="4">推进到「资源匹配」/);
+  assert.equal(JSON.stringify(c.PROJECTS),before);
+  assert.equal(calls.persist+calls.network,0);
+});
+
 for (const state of ['pending','failed','not_submitted']) {
   test('actual card preserves '+state+' stage instead of inferring submitted',()=>{
     const {c,demand}=boot(); demand.submissionState=state;
