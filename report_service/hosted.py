@@ -382,6 +382,7 @@ def main(argv=None):
                                   job['request_key'], ENGINE))
             if result:
                 print(json.dumps(result, ensure_ascii=False), flush=True)
+                queue.record_worker_result(result)
             delay = schedule.delay(bool(result))
             if delay:
                 time.sleep(delay)

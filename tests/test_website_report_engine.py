@@ -76,6 +76,34 @@ class WebsiteEngineTests(unittest.TestCase):
         self.store.jobs[report_id('rrfixture')].update(status='completed', stages_done=16, parts_done=80, current=None)
         self.queue.mirror()
 
+    def test_worker_diagnostic_is_bound_to_one_native_request_and_survives_progress(self):
+        self.queue.ingest()
+        result = {'id': report_id(self.request['id']), 'code': 'upstream',
+                  'diagnostics': {'phase': 'provider', 'stage': 'chain', 'part': '补链强链方向',
+                                  'issues': ['other_provider'], 'operation': 'chat', 'http_status': 502}}
+        self.assertTrue(self.queue.record_worker_result(result))
+        self.queue.mirror()
+        saved = self.read()['REPORT_REQUESTS'][0]['lastDiagnostic']
+        self.assertEqual((saved['stage'], saved['part'], saved['http_status']), ('chain', '补链强链方向', 502))
+        before = self.read()
+        self.assertFalse(self.queue.record_worker_result(dict(result, id='f' * 64)))
+        self.assertEqual(self.read(), before)
+        self.assertFalse(self.queue.record_worker_result({'id': result['id'], 'status': 'checkpoint'}))
+
+    def test_worker_diagnostic_drops_private_payloads_unknown_values_and_invalid_counts(self):
+        self.queue.ingest()
+        self.queue.record_worker_result({'id': report_id(self.request['id']), 'code': 'quality',
+            'diagnostics': {'phase': 'SECRET', 'stage': 'PRIVATE', 'part': 'PRIVATE',
+                            'message': 'SECRET', 'url': 'https://private.test/SECRET', 'token': 'SECRET',
+                            'issues': ['citation_reference', 'SECRET'], 'http_status': True,
+                            'elapsed_ms': -1, 'operation': 'SECRET'}})
+        saved = self.read()['REPORT_REQUESTS'][0]['lastDiagnostic']
+        self.assertEqual(saved['issues'], ['citation_reference'])
+        self.assertNotIn('SECRET', json.dumps(saved))
+        self.assertNotIn('PRIVATE', json.dumps(saved))
+        self.assertNotIn('http_status', saved)
+        self.assertNotIn('elapsed_ms', saved)
+
     def test_repeated_handoff_uses_same_live_job_and_leaves_legacy_running_done_intact(self):
         state = self.read()
         legacy = [{'id':'rrlegacy','city':'原地区','province':'原省','status':'running','done':8},
