@@ -12,7 +12,7 @@ function row(status = 'paused', version = 3) {
 }
 function harness(rows = [row()]) {
   const intervals = [], calls = [], toasts = [], inputs = {'#rrCity': {value: '离线市'}, '#rrProv': {value: '离线省'}};
-  const c = {AUTH: {user: 'fixture-admin', scope: 'admin'}, Date, Math, Promise, window: {}, setTimeout, clearTimeout,
+  const c = {AUTH: {user: 'fixture-admin', scope: 'admin'}, Date, Math, Promise, URL, window: {}, setTimeout, clearTimeout,
     setInterval: (fn, delay) => intervals.push({fn, delay}),
     localStorage: {getItem: () => null, setItem() {}}, render() {}, toast: value => toasts.push(value),
     $: key => inputs[key], fetch: async (url, options) => {calls.push({url, options}); return {ok: true, json: async () => ({ok:true,version:'fixture',changed:false,requests:rows,resetGen:null})};}};
@@ -89,4 +89,33 @@ test('attention filter includes paused but active filter does not', () => {
   const {c} = harness();
   assert.match(c.rrPanel({status: 'attention'}), /rrpolicy/);
   assert.doesNotMatch(c.rrPanel({status: 'active'}), /rrpolicy/);
+});
+
+test('only a current native draft exposes missing-chapter repair', () => {
+  const {c}=harness([row('draft_ready')]);let modal;
+  c.openModal=(...args)=>{modal=args;};
+  assert.match(c.rrPanel(),/补全未完成章节/);
+  assert.doesNotMatch(c.rrPanel(),/downloadReqFile|pushReportToRag/);
+  c.openReportRepair('rrpolicy',2);assert.equal(modal,undefined);
+  c.openReportRepair('rrpolicy',3);assert.match(modal[1],/rrRepairSources/);
+  for(const status of ['running','done','cancelled'])assert.doesNotMatch(harness([row(status)]).c.rrPanel(),/openReportRepair/);
+});
+
+test('repair validates originals and sends the exact task version; failed acknowledgment keeps input open', async () => {
+  const {c,calls}=harness([row('draft_ready')]);let closed=0;
+  const input={value:''},button={textContent:'补证并继续生成',disabled:false};
+  c.$=()=>input;c.closeModal=()=>closed++;
+  for(const value of ['', 'https://example.com/doc', 'https://www.huzhou.gov.cn/',
+      'https://user:pass@www.huzhou.gov.cn/doc', 'https://www.huzhou.gov.cn.evil.test/doc']){
+    input.value=value;await c.submitReportRepair('rrpolicy',3,button);
+  }
+  assert.equal(calls.length,0);
+  input.value='https://www.huzhou.gov.cn/doc\nhttps://www.huzhou.gov.cn/doc';
+  c.fetch=async(url,options)=>{calls.push({url,options});return {ok:false,json:async()=>({ok:false,message:'changed'})};};
+  await c.submitReportRepair('rrpolicy',3,button);
+  assert.equal(closed,0);assert.equal(button.disabled,false);
+  assert.equal(calls[0].url,'/api/report-repair');
+  assert.deepEqual(JSON.parse(calls[0].options.body),{requestId:'rrpolicy',version:3,extraAttempt:false,unverified:false,sources:['https://www.huzhou.gov.cn/doc']});
+  c.fetch=async()=>({ok:true,json:async()=>({ok:true,id:'rrpolicy',status:'queued'})});
+  await c.submitReportRepair('rrpolicy',3,button);assert.equal(closed,1);
 });

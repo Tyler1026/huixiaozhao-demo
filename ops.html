@@ -4179,20 +4179,40 @@ function rrCanAddAttempt(row){
   return policy.pause_reason==='step_attempts_exhausted'||policy.pause_reason==='report_retries_exhausted'||
     (policy.pause_reason==='quality_repeated'&&(remaining.step_attempts===0||remaining.retries===0));
 }
-async function reportControl(id, version, operation, button){
+function openReportRepair(id,version){
+  if(!_rrAdminReady()){toast('请先登录管理员账号');return;}
+  var row=REPORT_REQUESTS.find(function(r){return r.id===id;});
+  if(!row||row.engine!=='full-v1'||row.status!=='draft_ready'||_rrPolicyVersion(row)!==version){toast('任务状态已变化，请刷新报告任务');return;}
+  openModal('补全未完成章节',
+    '<p>'+rrHtml(row.province+' · '+row.city)+'：保留已完成的成果，接续尚未通过核验的内容。</p>'+
+    '<p>请提供 1—4 个用于政策核验的政府原文链接，每行一个。接续仍受次数和工作时间限制。</p>'+
+    '<label for="rrRepairSources">政府原文链接</label><textarea id="rrRepairSources" rows="5" style="width:100%" placeholder="https://…gov.cn/…"></textarea>',
+    '<button onclick="closeModal()">取消</button><button class="primary-button" onclick="submitReportRepair(\''+rrInlineString(id)+'\','+version+',this)">补证并继续生成</button>');
+}
+async function submitReportRepair(id,version,button){
+  var input=$('#rrRepairSources');
+  var sources=Array.from(new Set(String(input&&input.value||'').trim().split(/\s+/).filter(Boolean)));
+  var valid=sources.length>=1&&sources.length<=4&&sources.every(function(source){
+    try{var url=new URL(source);return source.length<=1000&&url.protocol==='https:'&&url.hostname.endsWith('.gov.cn')&&
+      !url.username&&!url.password&&(!url.port||url.port==='443')&&url.pathname!=='/';}catch(error){return false;}
+  });
+  if(!valid){toast('请填写 1—4 个 HTTPS 政府原文链接（gov.cn），每行一个');return;}
+  return reportControl(id,version,'repair',button,sources);
+}
+async function reportControl(id, version, operation, button, sources){
   if(!_rrAdminReady()){toast('请先登录管理员账号');return;}
   var label=button.textContent;
   var extra=operation==='extra';
   var unverified=operation==='unverified';
   if(extra&&!confirm('确认给当前小节补 1 次并继续？已保存的成果和累计用量会保留。'))return;
   if(unverified&&!confirm('将当前小节列为待核实，并继续可以独立生成的内容？'))return;
-  var endpoint=operation==='pause'?'pause':operation==='draft'?'draft':'continue';
+  var endpoint=operation==='pause'?'pause':operation==='draft'?'draft':operation==='repair'?'repair':'continue';
   button.disabled=true;
   button.textContent='提交中…';
   try {
     var response=await fetch('/api/report-'+endpoint,{
       method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({requestId:id,version:version,extraAttempt:extra,unverified:unverified})
+      body:JSON.stringify({requestId:id,version:version,extraAttempt:extra,unverified:unverified,sources:operation==='repair'?sources:undefined})
     });
     var receipt=await response.json();
     if(!response.ok||!receipt.ok||receipt.id!==id){
@@ -4210,6 +4230,7 @@ async function reportControl(id, version, operation, button){
     if(operation==='pause'){
       toast(receipt.status==='pause_requested'?'暂停已请求，当前步骤将在收尾后停下':'已暂停报告');
     }else{
+      if(operation==='repair')closeModal();
       toast(receipt.status==='draft_ready'?'研判稿已生成，待核实事项已列入稿件':
         receipt.status==='queued'?'已接续原报告，等待报告服务领取':'仍有其他执行额度限制，请核对后再继续');
     }
@@ -4290,6 +4311,7 @@ function rrPanel(options){
         continueBtn+='<button onclick="reportControl(\''+buttonArgs+'\'draft\',this)">'+
           (r.status==='draft_ready'?'下载研判稿':'下载研判草稿')+'</button>';
       }
+      if(r.status==='draft_ready')continueBtn+='<button class="primary-button" onclick="openReportRepair(\''+rrInlineString(r.id)+'\','+version+')">补全未完成章节</button>';
     }
     var cancelBtn='';
     if(r.submissionBlocked){
