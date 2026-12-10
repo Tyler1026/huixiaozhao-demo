@@ -437,6 +437,10 @@ class WebsiteQueue:
                           'check_floor', 'check_grounding', 'scores', 'other_contract',
                           'json_parse', 'output_token_limit', 'incomplete_output',
                           'prior_context_bound', 'context', 'output_bound', 'output_serialization'}
+        # Policy validators already emit these fixed, content-free codes. Do
+        # not silently discard the reason while mirroring a failed policy step.
+        from .full_policy import POLICY_DIAGNOSTICS
+        allowed_issues.update(POLICY_DIAGNOSTICS)
         diagnostic['issues'] = [issue for issue in raw.get('issues', [])
                                 if type(issue) is str and issue in allowed_issues][:8] if isinstance(raw.get('issues'), list) else []
         from .full_citations import CITATION_DIAGNOSTICS

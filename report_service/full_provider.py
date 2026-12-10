@@ -1104,7 +1104,11 @@ class FullLiveProvider:
         if getattr(self._live, '_openai_search_first', False) and critical is None:
             from .regional_sources import reviewed_sources
             from backend.public_originals import fetch_public_originals
-            reviewed = {source['url']: source for source in reviewed_sources(place, stage_id)}
+            # The macro audit needs the same freshly fetched city statistics
+            # as the macro chapter. Never add this rating source to policy or
+            # company-signal verification just because they share a stage ID.
+            reviewed_stage = 'economy' if (stage_id, part) == ('fact_check', '经济关键数字') else stage_id
+            reviewed = {source['url']: source for source in reviewed_sources(place, reviewed_stage)}
             if reviewed:
                 originals = [dict(row, title=reviewed[row['url']]['title'])
                              for row in fetch_public_originals(list(reviewed)) if row.get('url') in reviewed]
