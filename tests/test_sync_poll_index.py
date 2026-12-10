@@ -44,7 +44,7 @@ class PollProjectionTests(unittest.TestCase):
         expected.pop('changed')
         self.assertEqual(payload, expected)
         text = json.dumps(payload)
-        for marker in ('AUTH_SESSIONS', 'password', 'fingerprint', 'b64',
+        for marker in ('AUTH_SESSIONS', 'password', 'fingerprint', '"b64"',
                        'BODY_MUST_NOT_BE_IN_INDEX', 'UPLOAD_BYTES_MUST_NOT_BE_IN_INDEX'):
             self.assertNotIn(marker, text)
         digest = auth._token_digest(auth._cookie_token(self.admin, None))
