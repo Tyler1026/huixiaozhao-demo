@@ -127,3 +127,31 @@ test('repair validates originals and sends the exact task version; failed acknow
   c.fetch=async()=>({ok:true,json:async()=>({ok:true,id:'rrpolicy',status:'queued'})});
   await c.submitReportRepair('rrpolicy',3,button);assert.equal(closed,1);
 });
+
+test('saved draft is visibly previewed and downloaded through a real prepared link', async () => {
+  const {c}=harness([row()]);let modal,revoked=[];
+  c.Blob=Blob;c.URL=class extends URL {};
+  c.URL.createObjectURL=()=> 'blob:https://app.example/offline';
+  c.URL.revokeObjectURL=value=>revoked.push(value);
+  c.openModal=(...args)=>modal=args;
+  c.fetch=async()=>({ok:true,json:async()=>({ok:true,id:'rrpolicy',text:'# 草稿\n<script>do not execute</script>'})});
+  const button={textContent:'下载研判草稿'};
+  await c.reportControl('rrpolicy',3,'draft',button);
+  assert.match(modal[1],/&lt;script&gt;do not execute&lt;\/script&gt;/);
+  assert.doesNotMatch(modal[1],/<script>/);
+  assert.match(modal[2],/href="blob:https:\/\/app.example\/offline"/);
+  assert.match(modal[2],/download="rrpolicy-招商研判草稿.md"/);
+  assert.equal(button.disabled,false);assert.deepEqual(revoked,[]);
+  modal[3]();assert.deepEqual(revoked,['blob:https://app.example/offline']);
+});
+
+test('closing a modal releases its prepared artifact without affecting other layers', () => {
+  const {c}=harness();const layers=[];let released=0;
+  c.document.createElement=()=>({remove(){layers.splice(layers.indexOf(this),1);}});
+  c.document.body={appendChild:value=>layers.push(value)};
+  c.document.querySelectorAll=()=>layers;
+  vm.runInContext(read('07.js').split('var NAV=')[0],c);
+  c.openModal('ordinary','body');c.openModal('draft','body','footer',()=>released++);
+  c.closeModal();assert.equal(released,1);assert.equal(layers.length,1);
+  c.closeModal();assert.equal(released,1);assert.equal(layers.length,0);
+});
