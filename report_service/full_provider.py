@@ -900,6 +900,17 @@ class FullLiveProvider:
                 raise FullProviderError('expansion part needs five grounded target companies', 'quality')
 
     def _gather_evidence(self, stage_id, part, place, prior=None, *, candidate_missing=None, excluded_names=None, mode='deep'):
+        from .evidence_excerpt import evidence_excerpt, place_terms
+        local_terms = place_terms(place, explicit_only=True)
+        metrics = {'经济总量': ('地区生产总值', 'gdp'), '增长态势': ('地区生产总值', 'gdp', '经济运行'),
+                   '财政与投资': ('一般公共预算', '财政收入', '固定资产投资')}
+        require_local = (getattr(self._live, '_openai_search_first', False) and stage_id == 'economy'
+                         and part in metrics and bool(local_terms))
+        def relevant(entry):
+            if not require_local:
+                return True
+            excerpt = entry.get('excerpt', '').casefold()
+            return any(term in excerpt for term in local_terms) and any(term in excerpt for term in metrics[part])
         out = []
         seen = set()
         retrieval = ("openai_discovery_original" if getattr(self._live, '_openai_search_first', False)
@@ -1047,7 +1058,6 @@ class FullLiveProvider:
                     result_counts['invalid_url_count'] += 1
                     continue
                 snippet = item.get('snippet')
-                from .evidence_excerpt import evidence_excerpt
                 entry = {
                     "url": url,
                     "title": item.get("title", ""),
@@ -1055,11 +1065,15 @@ class FullLiveProvider:
                     "source": self._source_of(url),
                     "published": item.get("published", "发布日期未知"),
                     "retrieved_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-                    "retrieval": retrieval,
+                    "retrieval": 'reviewed_public_original' if item.get('_reviewed_original') else retrieval,
                     "source_type": classify_source_type(self._source_of(url)),
                     "search_query": query,
                     "search_place": place,
                 }
+                if not relevant(entry):
+                    result_counts['rejected_result_count'] += 1
+                    result_counts['other_rejected_result_count'] += 1
+                    continue
                 if not self._usable_evidence([entry]):
                     # Mutually exclusive primary rejection reasons, counted
                     # per observed result (not per distinct source URL).
@@ -1087,11 +1101,23 @@ class FullLiveProvider:
                     break
         for query, normalized in zip(queries, batches):
             keep_results(normalized, query)
+        if getattr(self._live, '_openai_search_first', False) and critical is None:
+            from .regional_sources import reviewed_sources
+            from backend.public_originals import fetch_public_originals
+            reviewed = {source['url']: source for source in reviewed_sources(place, stage_id)}
+            if reviewed:
+                originals = [dict(row, title=reviewed[row['url']]['title'])
+                             for row in fetch_public_originals(list(reviewed)) if row.get('url') in reviewed]
+                normalized = self._live._normalize_results({'results': originals})
+                for row in normalized:
+                    row['_reviewed_original'] = True
+                terms = ' '.join(source['query_terms'] for source in reviewed.values())
+                keep_results(normalized, f'{queries[0]} {part} {terms} 已核对的公开披露原文')
         usable = self._usable_evidence(out)
         previous = prior.get(stage_id, {}) if isinstance(prior, dict) else {}
         metadata = previous.get('metadata', {}) if isinstance(previous, dict) else {}
         cached = metadata.get('evidence', []) if isinstance(metadata, dict) else []
-        cached = self._usable_evidence(cached)
+        cached = [entry for entry in self._usable_evidence(cached) if relevant(entry)]
         # A successful lookup with no usable evidence gets one bounded repair
         # wave. Do not turn upstream failures into quality failures or add this
         # wave to population's existing final-chapter completion batch.
@@ -1207,6 +1233,7 @@ class FullLiveProvider:
                 "检索方式说明：exa_fulltext 表示检索服务返回的原文摘录，每次检索摘录最多3000字符，"
                 "不代表已阅读完整原文；brave_snippet 仅为短摘要。不得超出给出的摘录断言全文细节。"
                 "openai_discovery_original 表示 OpenAI 检索发现链接后单独读取的公开原文摘录，不是模型生成的引文。"
+                "reviewed_public_original 表示已核对链接后重新读取的公开披露原文；转引统计仍须区别于统计部门原始发布。"
                 "同一实际URL的多次摘录保留各次检索信息，不构成多个独立来源。"
             )
             for i, e in enumerate(evidence, 1):
@@ -1880,7 +1907,8 @@ def _queries_for(stage_id, part, place):
     templates = _PART_QUERIES.get(stage_id, {}).get(base_part)
     if templates is None:
         return [f'{place} 招商调研 {part}（{stage_id}）']
-    return [query.format(place=place) for query in templates]
+    year = datetime.datetime.now(datetime.timezone.utc).year - 1
+    return [query.format(place=place, year=year) for query in templates]
 
 
 # A bounded final-chapter repair, not an open-ended search loop. These topics
@@ -1912,9 +1940,9 @@ _EMPTY_SEARCH_TOPICS = {
 # searches so the model can cross-compare distinct source excerpts.
 _PART_QUERIES = {
     "economy": {
-        "经济总量": ["{place} 地区生产总值 GDP 总量", "{place} 经济统计公报 地区生产总值"],
-        "增长态势": ["{place} GDP 增速 同比增长率", "{place} 经济增速 统计"],
-        "财政与投资": ["{place} 一般公共预算收入 固定资产投资"],
+        "经济总量": ["{place} {year}年 国民经济和社会发展统计公报 GDP 亿元", "{place} {year}年 经济运行 地区生产总值"],
+        "增长态势": ["{place} {year}年 GDP 增速 同比增长率", "{place} {year}年 经济运行情况 统计公报"],
+        "财政与投资": ["{place} {year}年 全市 一般公共预算收入 固定资产投资 预算执行情况"],
         "区域定位": ["{place} 城市定位 区域发展战略 规划"],
     },
     "population": {

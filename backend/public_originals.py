@@ -33,7 +33,7 @@ def fetch_public_originals(urls):
                 media=response.headers.get_content_type()
                 if media not in ('text/html','text/plain','application/pdf'):
                     return None
-                maximum=2_000_000 if media=='application/pdf' else 1_000_000
+                maximum=4_000_000 if media=='application/pdf' else 1_000_000
                 raw=response.read(maximum+1)
                 if len(raw)>maximum:
                     return None

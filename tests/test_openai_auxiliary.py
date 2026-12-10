@@ -1,4 +1,5 @@
 import json
+import datetime
 import pickle
 import unittest
 from unittest.mock import patch
@@ -155,6 +156,41 @@ class OpenAIAuxiliaryTests(unittest.TestCase):
             self.assertIn(fact,entry['excerpt'])
             self.assertIn(entry['excerpt'],text)
             self.assertLessEqual(len(entry['excerpt']),3000)
+
+    def test_local_economic_research_rejects_national_definitions_including_cached_sources(self):
+        from report_service.full_provider import FullLiveProvider, FullProviderError
+        provider=self.provider();provider._openai_search_first=True
+        source={'url':'https://statistics.gov.cn/gdp-definition','text':'National GDP accounting definitions, not a local statistical release. '*4}
+        prior={'economy':{'metadata':{'evidence':[{'url':source['url'],'excerpt':source['text']}]}}}
+        with patch.object(provider._auxiliary,'discover',return_value=[source['url']]) as discover, \
+             patch('backend.public_originals.fetch_public_originals',return_value=[source]), \
+             patch.object(provider,'_primary_search',side_effect=AssertionError('No legacy search')):
+            with self.assertRaises(FullProviderError) as caught:
+                FullLiveProvider(provider)._gather_evidence('economy','经济总量','浙江省湖州市',prior,mode='standard')
+        self.assertEqual(caught.exception.diagnostic_reason,'no_usable_search_evidence')
+        self.assertEqual(caught.exception.safe_metrics['evidence_count'],0)
+        self.assertGreater(discover.call_count,2)
+        self.assertLessEqual(discover.call_count,5)
+
+    def test_reviewed_city_link_is_refetched_and_honestly_labelled_without_masking_config_failures(self):
+        from report_service.full_provider import FullLiveProvider, FullProviderError
+        from report_service.regional_sources import reviewed_sources
+        provider=self.provider();provider._openai_search_first=True
+        sources=reviewed_sources('浙江省湖州市','economy',datetime.date(2026,12,10))
+        url=sources[0]['url']
+        with patch('report_service.regional_sources.reviewed_sources',return_value=sources), \
+             patch.object(provider._auxiliary,'discover',return_value=[]), \
+             patch('backend.public_originals.fetch_public_originals',side_effect=lambda urls:[{
+                 'url':url,'text':'湖州市2025年地区生产总值（GDP）4452.8亿元。来源为公开评级披露的转引统计。'*3}] if url in urls else []):
+            result=FullLiveProvider(provider)._gather_evidence('economy','经济总量','浙江省湖州市',{},mode='standard')
+        self.assertEqual(result[0]['retrieval'],'reviewed_public_original')
+        self.assertIn('4452.8',result[0]['excerpt'])
+        with patch.object(provider._auxiliary,'discover',side_effect=ProviderError('upstream OpenAI search HTTP 402')), \
+             patch('backend.public_originals.fetch_public_originals') as fetch:
+            with self.assertRaises(FullProviderError) as caught:
+                FullLiveProvider(provider)._gather_evidence('economy','经济总量','浙江省湖州市',{},mode='standard')
+            self.assertEqual(caught.exception.failure_code,'configuration')
+            fetch.assert_not_called()
 
     def test_original_reader_rejects_private_resolution_and_non_government_host(self):
         with self.assertRaises(ValueError):_government_url('https://example.com/a')
