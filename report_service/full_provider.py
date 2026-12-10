@@ -130,7 +130,8 @@ def _classify_failure(exc):
     match = re.search(r"HTTP\s+(\d{3})", message)
     if match:
         status = int(match.group(1))
-        if status in (401, 403):
+        if status in (401, 402, 403):
+            # Payment/credit state needs operator action, not paid retry loops.
             return "configuration"
         if status == 429:
             return "rate_limit"
@@ -900,7 +901,8 @@ class FullLiveProvider:
     def _gather_evidence(self, stage_id, part, place, prior=None, *, candidate_missing=None, excluded_names=None, mode='deep'):
         out = []
         seen = set()
-        retrieval = "exa_fulltext" if self.search_provider == "exa" else "brave_snippet"
+        retrieval = ("openai_discovery_original" if getattr(self._live, '_openai_search_first', False)
+                     else "exa_fulltext" if self.search_provider == "exa" else "brave_snippet")
         queries = _queries_for(stage_id, part, place)
         if mode == 'standard' and stage_id == 'fact_check' and part == '政策金额':
             # Replace, never add to, the existing two-query budget. Lookup
@@ -1202,6 +1204,7 @@ class FullLiveProvider:
             ev_parts.append(
                 "检索方式说明：exa_fulltext 表示检索服务返回的原文摘录，每次检索摘录最多3000字符，"
                 "不代表已阅读完整原文；brave_snippet 仅为短摘要。不得超出给出的摘录断言全文细节。"
+                "openai_discovery_original 表示 OpenAI 检索发现链接后单独读取的公开原文摘录，不是模型生成的引文。"
                 "同一实际URL的多次摘录保留各次检索信息，不构成多个独立来源。"
             )
             for i, e in enumerate(evidence, 1):

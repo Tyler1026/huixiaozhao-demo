@@ -90,6 +90,17 @@ class WebsiteEngineTests(unittest.TestCase):
         self.assertEqual(self.read(), before)
         self.assertFalse(self.queue.record_worker_result({'id': result['id'], 'status': 'checkpoint'}))
 
+    def test_openai_selected_readiness_and_health_do_not_depend_on_exa_credentials(self):
+        env={'DATABASE_URL':'offline-fixture','HXZ_MODEL_KEY':'model-fixture',
+             'HXZ_MODEL_URL':'https://model.example/chat/completions','HXZ_MODEL_NAME':'fixture-model',
+             'HXZ_ENABLE_LIVE':'1','HXZ_PRIMARY_PROVIDER':'openai','OPENAI_API_KEY':'openai-fixture',
+             'HXZ_OPENAI_AUX_ENABLED':'1','HXZ_OPENAI_AUX_MODEL':'fixture-search',
+             'HXZ_SEARCH_PROVIDER':'unused-legacy','HXZ_SEARCH_URL':'unused-invalid-url'}
+        self.assertTrue(readiness(env)['ready'])
+        self.assertEqual(hosted.engine_status(env)['search_provider'],'openai')
+        env.pop('OPENAI_API_KEY')
+        self.assertIn('OPENAI_API_KEY',readiness(env)['missing'])
+
     def test_worker_diagnostic_drops_private_payloads_unknown_values_and_invalid_counts(self):
         self.queue.ingest()
         self.queue.record_worker_result({'id': report_id(self.request['id']), 'code': 'quality',

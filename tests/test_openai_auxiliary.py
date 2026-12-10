@@ -61,12 +61,73 @@ class OpenAIAuxiliaryTests(unittest.TestCase):
         provider._openai_search_first = True
         source = {'url': 'https://www.gov.cn/a', 'text': 'verified original'}
         with patch.object(provider._auxiliary, 'discover', return_value=[source['url']]) as discover, \
-             patch('report_service.openai_auxiliary.fetch_government_originals', return_value=[source]), \
+             patch('backend.public_originals.fetch_public_originals', return_value=[source]), \
              patch.object(provider, '_primary_search', side_effect=ProviderError('upstream search HTTP 402')) as exa:
             self.assertEqual(provider._search('first topic', 1), {'results': [source]})
             exa.assert_not_called()
             self.assertEqual(provider._search('second topic', 2), {'results': [source]})
             self.assertEqual(discover.call_count, 2)
+            exa.assert_not_called()
+
+    def test_openai_primary_never_falls_back_to_unfunded_search_for_empty_or_sparse_originals(self):
+        for rows in ([], [{'url':'https://company.example/a','text':'company original'}]):
+            provider=self.provider();provider._openai_search_first=True
+            with patch.object(provider._auxiliary,'discover',return_value=['https://company.example/a']), \
+                 patch('backend.public_originals.fetch_public_originals',return_value=rows), \
+                 patch.object(provider,'_primary_search',side_effect=AssertionError('Exa must not be used')) as exa:
+                self.assertEqual(provider._search('全国 企业官网 产品 供应商',8),{'results':rows})
+                exa.assert_not_called()
+
+    def test_openai_primary_failure_propagates_without_legacy_search_or_fake_evidence(self):
+        provider=self.provider();provider._openai_search_first=True
+        with patch.object(provider._auxiliary,'discover',side_effect=ProviderError('upstream search HTTP 429')), \
+             patch.object(provider,'_primary_search',side_effect=AssertionError('Exa must not be used')) as exa:
+            with self.assertRaises(ProviderError):provider._search('公开主题',5)
+            exa.assert_not_called()
+
+    def test_openai_primary_requires_its_own_configuration_instead_of_silently_using_exa(self):
+        env={'HXZ_PRIMARY_PROVIDER':'openai','HXZ_ENABLE_LIVE':'1',
+             'HXZ_MODEL_URL':'https://model.example/chat/completions','HXZ_MODEL_KEY':'model-key',
+             'HXZ_MODEL_NAME':'test-model','HXZ_SEARCH_KEY':'unfunded-exa-key'}
+        with self.assertRaises(ValueError):OpenAIResearchProvider.from_env(env)._validate_endpoints()
+        env.update(OPENAI_API_KEY='openai-key',HXZ_OPENAI_AUX_ENABLED='1',HXZ_OPENAI_AUX_MODEL='test-model')
+        env.pop('HXZ_SEARCH_KEY')
+        env.update(HXZ_SEARCH_PROVIDER='unused-legacy',HXZ_SEARCH_URL='not-a-selected-endpoint')
+        OpenAIResearchProvider.from_env(env)._validate_endpoints()
+
+    def test_discovery_exposes_safe_http_status_without_returning_generated_or_error_body(self):
+        def request(req,**kwargs):return 402,b'PRIVATE RESPONSE BODY',req.full_url
+        with self.assertRaisesRegex(ProviderError,'HTTP 402') as caught:
+            OpenAIAuxiliarySearch('test-key','test-model').discover('公开主题',request)
+        self.assertNotIn('PRIVATE',str(caught.exception))
+
+    def test_company_funnel_uses_selected_openai_path_without_exa_search_or_contents(self):
+        from backend.funnel_research import retrieve_companies
+        provider=self.provider();provider._openai_search_first=True
+        rows=[{'url':'https://company.example/product','text':'separately fetched company original'}]
+        with patch.object(provider._auxiliary,'discover',return_value=[rows[0]['url']]), \
+             patch('backend.public_originals.fetch_public_originals',return_value=rows), \
+             patch.object(provider,'_primary_search',side_effect=AssertionError('Exa search')) as exa, \
+             patch.object(provider,'_post_search_json',side_effect=AssertionError('Exa contents')) as contents:
+            self.assertEqual(retrieve_companies('全国 企业官网 供应商',provider),(rows,[]))
+            exa.assert_not_called();contents.assert_not_called()
+
+    def test_pdf_page_citation_resolves_to_the_fetchable_original_document(self):
+        def request(req,**kwargs):
+            return 200,json.dumps({'status':'completed','output':[{'type':'web_search_call',
+                'status':'completed','action':{'sources':[{'url':'https://statistics.gov.cn/report.pdf#page=5'}]}}]}).encode(),req.full_url
+        self.assertEqual(OpenAIAuxiliarySearch('test-key','test-model').discover('公开统计主题',request),
+                         ['https://statistics.gov.cn/report.pdf'])
+
+    def test_openai_originals_keep_their_actual_retrieval_label(self):
+        from report_service.full_provider import FullLiveProvider
+        provider=self.provider();provider._openai_search_first=True
+        rows=[{'url':f'https://statistics.gov.cn/source-{i}','text':'OFFLINE original evidence '*4} for i in range(5)]
+        with patch.object(provider._auxiliary,'discover',return_value=[r['url'] for r in rows]), \
+             patch('backend.public_originals.fetch_public_originals',return_value=rows):
+            evidence=FullLiveProvider(provider)._gather_evidence('economy','经济总量','离线城',{},mode='standard')
+        self.assertTrue(evidence)
+        self.assertTrue(all(row['retrieval']=='openai_discovery_original' for row in evidence))
 
     def test_original_reader_rejects_private_resolution_and_non_government_host(self):
         with self.assertRaises(ValueError):_government_url('https://example.com/a')

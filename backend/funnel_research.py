@@ -104,6 +104,14 @@ def retrieve_companies(query, provider):
 
     Discovery prose and search descriptions never become company evidence.
     """
+    if getattr(provider, '_openai_search_first', False):
+        try:
+            payload=provider._search(query,8)
+            rows=[r for r in payload.get('results',[]) if isinstance(r,dict)
+                  and isinstance(r.get('text'),str) and r['text'].strip()]
+            return rows, [] if rows else ['openai_originals_unavailable']
+        except Exception:
+            return [], ['openai_search_failed']
     rows = []
     failures = []
     try:

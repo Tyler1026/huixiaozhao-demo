@@ -197,21 +197,28 @@ def configured_environment(environ):
 
 def readiness(environ):
     env = configured_environment(environ)
-    missing = [name for name in ('DATABASE_URL', 'HXZ_MODEL_KEY', 'HXZ_MODEL_URL',
-                                'HXZ_MODEL_NAME', 'HXZ_SEARCH_KEY') if not env.get(name)]
+    required = ['DATABASE_URL', 'HXZ_MODEL_KEY', 'HXZ_MODEL_URL', 'HXZ_MODEL_NAME']
+    if env.get('HXZ_PRIMARY_PROVIDER') == 'openai':
+        required += ['OPENAI_API_KEY', 'HXZ_OPENAI_AUX_MODEL']
+    else:
+        required += ['HXZ_SEARCH_KEY']
+    missing = [name for name in required if not env.get(name)]
+    if env.get('HXZ_PRIMARY_PROVIDER') == 'openai' and env.get('HXZ_OPENAI_AUX_ENABLED') != '1':
+        missing.append('HXZ_OPENAI_AUX_ENABLED=1')
     if env.get('HXZ_ENABLE_LIVE') != '1':
         missing.append('HXZ_ENABLE_LIVE=1')
     if env.get('HXZ_REPORT_ENGINE', 'standalone') != 'standalone':
         missing.append('HXZ_REPORT_ENGINE=standalone')
     from .providers import SEARCH_PROVIDERS, validate_https_url
     invalid = []
-    for name in ('HXZ_MODEL_URL', 'HXZ_SEARCH_URL'):
+    endpoints = ('HXZ_MODEL_URL',) if env.get('HXZ_PRIMARY_PROVIDER') == 'openai' else ('HXZ_MODEL_URL', 'HXZ_SEARCH_URL')
+    for name in endpoints:
         if env.get(name):
             try:
                 validate_https_url(env[name])
             except ValueError:
                 invalid.append(name)
-    if (env.get('HXZ_SEARCH_PROVIDER') or 'brave').strip().lower() not in SEARCH_PROVIDERS:
+    if env.get('HXZ_PRIMARY_PROVIDER') != 'openai' and (env.get('HXZ_SEARCH_PROVIDER') or 'brave').strip().lower() not in SEARCH_PROVIDERS:
         invalid.append('HXZ_SEARCH_PROVIDER')
     return {'ready': not missing and not invalid, 'missing': missing, 'invalid': invalid}
 
@@ -227,6 +234,8 @@ def engine_status(environ=None):
         process = state['process'] if active else None
         worker = bool(process is not None and process.poll() is None)
     return {'engine': 'standalone',
+            'search_provider': 'openai' if env.get('HXZ_PRIMARY_PROVIDER') == 'openai' else
+                (configured_environment(env).get('HXZ_SEARCH_PROVIDER') or 'brave'),
             'configured': config['ready'], 'missing': config['missing'],
             'invalid': config['invalid'],
             'supervisor_running': active, 'worker_running': worker,

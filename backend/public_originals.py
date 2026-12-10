@@ -2,6 +2,7 @@
 import ipaddress
 import socket
 import re
+from io import BytesIO
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit
@@ -29,10 +30,12 @@ def fetch_public_originals(urls):
             _public_destination(url)
             req=urllib.request.Request(url,headers={'User-Agent':'HuixiaozhaoSourceReader/1.0'})
             with urllib.request.build_opener(Redirect()).open(req,timeout=8) as response:
-                if response.headers.get_content_type() not in ('text/html','text/plain'):
+                media=response.headers.get_content_type()
+                if media not in ('text/html','text/plain','application/pdf'):
                     return None
-                raw=response.read(1_000_001)
-                if len(raw)>1_000_000:
+                maximum=2_000_000 if media=='application/pdf' else 1_000_000
+                raw=response.read(maximum+1)
+                if len(raw)>maximum:
                     return None
                 charset=response.headers.get_content_charset()
                 if not charset:
@@ -40,11 +43,25 @@ def fetch_public_originals(urls):
                     charset=meta.group(1).decode('ascii') if meta else 'utf-8'
                 if charset.lower() in ('gb2312','gbk'):
                     charset='gb18030'
-                text=raw.decode(charset,errors='replace')
-            parser=_OriginalText();parser.feed(text)
-            original='\n'.join(p.strip() for p in ''.join(parser.parts).splitlines() if p.strip())
-            if 40<=len(original)<=120000:
-                return {'url':url,'text':original,'retrieval_provider':'public_original'}
+                text=raw.decode(charset,errors='replace') if media!='application/pdf' else ''
+            if media=='application/pdf':
+                import pdfplumber
+                with pdfplumber.open(BytesIO(raw)) as document:
+                    if len(document.pages)>200:return None
+                    pages=[];size=0
+                    for page in document.pages[:20]:
+                        value=page.extract_text() or ''
+                        pages.append(value);size+=len(value)
+                        if size>=120000:break
+                original='\n'.join(pages)[:120000]
+                title='公开 PDF 原文（最多前20页）'
+            else:
+                parser=_OriginalText();parser.feed(text)
+                original='\n'.join(p.strip() for p in ''.join(parser.parts).splitlines() if p.strip())[:120000]
+                title=''.join(parser.title_parts).strip()
+            if len(original)>=40:
+                return {'url':url,'title':title or url,'text':original,'retrieval_provider':'public_original',
+                        'extraction_scope':'first_20_pages' if media=='application/pdf' else 'bounded_text'}
         except Exception:
             pass
         return None

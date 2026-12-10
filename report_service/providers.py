@@ -332,7 +332,8 @@ class OpenAIResearchProvider:
         import os
 
         env = os.environ if environ is None else environ
-        provider = (env.get("HXZ_SEARCH_PROVIDER") or DEFAULT_SEARCH_PROVIDER).strip().lower()
+        provider = (DEFAULT_SEARCH_PROVIDER if env.get('HXZ_PRIMARY_PROVIDER') == 'openai'
+                    else (env.get("HXZ_SEARCH_PROVIDER") or DEFAULT_SEARCH_PROVIDER).strip().lower())
         max_tokens_raw = (env.get("HXZ_MODEL_MAX_TOKENS") or "").strip()
         try:
             max_tokens = int(max_tokens_raw) if max_tokens_raw else DEFAULT_OUTPUT_TOKENS
@@ -345,10 +346,11 @@ class OpenAIResearchProvider:
             search_provider=provider,
             search_url=env.get("HXZ_SEARCH_URL") or None,
             search_key=env.get("HXZ_SEARCH_KEY", ""),
-            enabled=env.get("HXZ_ENABLE_LIVE", "") == "1",
+            enabled=False,  # Validate after installing the selected search path.
             max_output_tokens=max_tokens,
             chat_timeout=env.get("HXZ_MODEL_CHAT_TIMEOUT") or DEFAULT_CHAT_TIMEOUT,
         )
+        instance._openai_search_first = env.get('HXZ_PRIMARY_PROVIDER') == 'openai'
         if (env.get('HXZ_OPENAI_AUX_ENABLED')=='1' and env.get('OPENAI_API_KEY')
                 and env.get('HXZ_OPENAI_AUX_MODEL')):
             import threading
@@ -356,7 +358,9 @@ class OpenAIResearchProvider:
             instance._auxiliary=OpenAIAuxiliarySearch(env['OPENAI_API_KEY'],env['HXZ_OPENAI_AUX_MODEL'])
             instance._auxiliary_lock=threading.Lock()
             instance._auxiliary_last_call=float('-inf')
-            instance._openai_search_first = env.get('HXZ_PRIMARY_PROVIDER') == 'openai'
+        instance.enabled = env.get('HXZ_ENABLE_LIVE', '') == '1'
+        if instance.enabled:
+            instance._validate_endpoints()
         return instance
 
     def __getstate__(self):
@@ -375,10 +379,14 @@ class OpenAIResearchProvider:
     # -- validation / plumbing ---------------------------------------------
 
     def _validate_endpoints(self):
-        if not self.api_key.strip() or not self.search_key.strip() or not self.model_name.strip():
+        openai_search = getattr(self, '_openai_search_first', False)
+        if openai_search and getattr(self, '_auxiliary', None) is None:
+            raise ValueError('OpenAI search configuration is required')
+        if not self.api_key.strip() or (not openai_search and not self.search_key.strip()) or not self.model_name.strip():
             raise ValueError('model and search credentials and model name are required')
         validate_https_url(self.model_url, allow_private=self.allow_private)
-        validate_https_url(self.search_url, allow_private=self.allow_private)
+        if not openai_search:
+            validate_https_url(self.search_url, allow_private=self.allow_private)
 
     def _sanitize(self, message) -> str:
         text = str(message)
@@ -518,29 +526,20 @@ class OpenAIResearchProvider:
         return payload
 
     def _search_openai_first(self, query, count):
-        from .openai_auxiliary import fetch_government_originals
+        from backend.public_originals import fetch_public_originals
 
-        originals = []
-        try:
-            urls = self._auxiliary.discover(query, self._request, max_sources=8)
-            originals = fetch_government_originals(urls, limit=4)
-        except (OSError, ProviderError, ValueError):
-            pass
-        if len(originals) >= count:
-            return {'results': originals[:count]}
-        try:
-            fallback = self._primary_search(query, count)
-        except ProviderError:
-            if originals:
-                return {'results': originals}
-            raise
-        if not originals:
-            return fallback
-        known = {row['url'] for row in originals}
-        web = fallback.get('web') or {}
-        rows = [row for row in (fallback.get('results') or web.get('results') or [])
-                if isinstance(row, dict) and row.get('url') not in known]
-        return {'results': (originals + rows)[:count]}
+        auxiliary = getattr(self, '_auxiliary', None)
+        if auxiliary is None:
+            raise ProviderError('OpenAI search configuration is required')
+        company_mode = any(term in query for term in ('企业名录', '上市公司', '企业官网', '公司公告',
+                           '公司名单', '供应商', '项目 基地 工厂 扩产 公告'))
+        company_mode = company_mode or ('全国' in query and any(term in query for term in ('企业','公司','制造')))
+        urls = auxiliary.discover(query, self._request, max_sources=16 if company_mode else 8,
+                                  company_mode=company_mode)
+        # The selected OpenAI path must never call the unfunded legacy search.
+        # Only separately fetched originals are evidence; discovery prose is not.
+        originals = fetch_public_originals(urls)
+        return {'results': originals[:max(1, min(count, MAX_SEARCH_COUNT))]}
 
     def _primary_search(self, query, count):
         if self.search_provider == "exa":
