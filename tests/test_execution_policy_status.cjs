@@ -45,6 +45,11 @@ test('paused report exposes its safe failure summary and escapes diagnostic labe
   assert.match(html,/操作 chat/);
   assert.doesNotMatch(html,/<script>/);
 });
+
+test('search payment failure identifies the service needing account action', () => {
+  const value=row();value.lastDiagnostic={code:'configuration',operation:'search',http_status:402};
+  const {c}=harness([value]);assert.match(c.rrPanel(),/检索服务额度或付费状态需处理，恢复后再接续/);
+});
 test('stale policy snapshots cannot restart held work; newer explicit continue can', () => {
   for (const status of ['paused', 'pause_requested']) {
     const {c} = harness([row(status)]);

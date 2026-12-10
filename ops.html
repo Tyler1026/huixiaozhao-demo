@@ -4155,6 +4155,7 @@ function rrPolicyInfo(r){
     text+=' 最近失败：'+(diagnostic.stage||'未记录阶段')+' / '+(diagnostic.part||'未记录小节')+'；类别 '+(diagnostic.code||'未知')+'。';
     if(Array.isArray(diagnostic.issues)&&diagnostic.issues.length)text+=' 校验原因 '+diagnostic.issues.join('、')+'。';
     if(typeof diagnostic.http_status==='number')text+=' 上游状态 HTTP '+diagnostic.http_status+'。';
+    if(diagnostic.http_status===402)text+=' '+(diagnostic.operation==='search'?'检索服务':'上游服务')+'额度或付费状态需处理，恢复后再接续。';
     if(diagnostic.operation)text+=' 操作 '+diagnostic.operation+'。';
   }
   return text+' 次数和工作时间受限，费用需另行核对。';

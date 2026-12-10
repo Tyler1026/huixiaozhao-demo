@@ -43,7 +43,7 @@ jobs:
         run: python3 scripts/build_frontend.py --check
 
       - name: Install syntax and report test dependencies
-        run: pip install esprima python-docx==1.1.2 psycopg2-binary boto3 cryptography
+        run: pip install esprima python-docx==1.1.2 psycopg2-binary boto3 cryptography pdfplumber
 
       - name: Backend reliability regression tests
         run: python3 -m unittest discover -s tests -p 'test_*.py' -v

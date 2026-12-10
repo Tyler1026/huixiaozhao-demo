@@ -42,6 +42,26 @@ class WebsitePolicyTests(unittest.TestCase):
     def read(self): return json.loads(self.path.read_text())
     def write(self, state): self.path.write_text(json.dumps(state, ensure_ascii=False))
     def row(self): return self.read()['REPORT_REQUESTS'][0]
+
+    def test_search_payment_required_pauses_after_one_attempt_without_automatic_retry(self):
+        from report_service.full_provider import _to_provider_error
+        from report_service.providers import ProviderError
+        error = _to_provider_error(ProviderError('upstream search HTTP 402: PRIVATE BILLING BODY'))
+        job = self.store.claim(timeout=300)
+        self.store.fail_part(job['step_id'], job['token'], error.failure_code,
+                             retryable=error.failure_code != 'configuration')
+        self.queue.record_worker_result({'id': self.rid, 'code': error.failure_code,
+            'diagnostics': dict(error.safe_metrics, operation='search')})
+        self.queue.mirror()
+        row = self.row()
+        self.assertEqual(row['status'], 'paused')
+        self.assertEqual(row['executionPolicy']['usage']['attempts_total'], 1)
+        self.assertEqual(row['executionPolicy']['usage']['retries'], 0)
+        self.assertEqual(row['lastDiagnostic']['http_status'], 402)
+        self.assertNotIn('PRIVATE', json.dumps(row))
+        self.now += 1000
+        self.assertIsNone(self.store.claim())
+
     def control(self, method, key, **extra):
         return getattr(self.store, method + '_report')(
             TENANT, self.rid, expected_version=self.store.policy_status(TENANT, self.rid)['policy_projection']['version'],
