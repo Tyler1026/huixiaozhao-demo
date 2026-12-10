@@ -19,14 +19,15 @@ ENTERPRISE_STAGES = frozenset({'enterprises_1', 'enterprises_2', 'enterprises_3'
 CITATION_STAGES = RESEARCH_STAGES | ENTERPRISE_STAGES
 _BRACKETS = re.compile(r'(?<!\\)(?:\[([^\]\n]*)\]|【([^】\n]*)】)')
 _SOURCE_PREFIX = re.compile(r'(?:来源|source|sources)\s*[:：]?\s*$', re.I)
-_INNER_PREFIX = re.compile(r'^(?:来源|sources?)\s*[:：]\s*', re.I)
+_INNER_PREFIX = re.compile(r'^(?:来源|sources?)\s*[:：]?\s*'
+                           r'(?=[1-9][0-9]*(?:\s*[,，、;；]\s*[1-9][0-9]*)*$)', re.I)
 _INNER_MARKER = re.compile(r'^(?:来源|sources?\b)', re.I)
 _NUMBERS = re.compile(r'[1-9][0-9]*(?:\s*[,，、;；]\s*[1-9][0-9]*)*')
 _LINK = re.compile(r'\[[^\]\n]*\]\(https?://[^\s()]+\)')
 _URL_END = r'(?=$|[\s<>"\'()\[\]{}，；。！？：、）】]|[.!?](?=$|\s))'
 _UNBOUND_SOURCE_NUMBER = re.compile(
     r'(?<![A-Za-z0-9_])(?:来源|sources?)\s*[:：]?\s*(?:[（(]\s*)?'
-    r'(?!\d{4}\s*年)[-+−]?\d', re.I)
+    r'(?!\d{4}\s*(?:年|[-—–至到~～]\s*\d{4}\s*年))[-+−]?\d', re.I)
 CITATION_DIAGNOSTICS = frozenset({'citation_unknown_url', 'citation_unsafe_link',
     'citation_prior_label', 'citation_unmarked_number', 'citation_malformed_marker',
     'citation_out_of_range', 'citation_unbound_marker', 'citation_repair_prose_changed'})
@@ -79,12 +80,22 @@ def citation_prose_lines(text):
         return match.group(0)
     text = _LINK.sub(citation_link, text)
     url = r'https?://[^\s<>"\'()（）\[\]{}，；。！？、]+'
+    protected_url = r'https?://[^\s<>"\'()（）{}，；。！？、]+'
+    def remove_attributions(pattern, value, flags=0):
+        spans = [match.span() for match in re.finditer(protected_url, value, re.I)]
+        return re.sub(pattern, lambda match: match.group() if any(
+            start <= match.start() < end for start, end in spans) else '', value, flags=flags)
     label = ('(?:' + '|'.join(re.escape(name) for name in _part_names()) + r')来源[1-9][0-9]*'
              r'(?=$|[\s:：;；,，。!?！？()（）\[\]{}]|\.(?![0-9]))')
-    text = re.sub(label + r'(?:[：:][ \t]*' + url + r')?', '', text)
-    text = re.sub(r'(?:来源|sources?)[ \t]*[：:][ \t]*' + url, '', text, flags=re.I)
+    text = remove_attributions(label + r'(?:[：:][ \t]*' + url + r')?', text)
+    text = remove_attributions(r'(?:来源|sources?)[ \t]*[：:][ \t]*' + url, text, flags=re.I)
+    text = remove_attributions(r'(?:来源|sources?)[ \t]*[:：]?[ \t]*(?:\([ \t]*' + identifier
+                  + r'[ \t]*\)|（[ \t]*' + identifier + r'[ \t]*）)', text, flags=re.I)
     spans = []
+    urls = [match.span() for match in re.finditer(protected_url, text, re.I)]
     for match in _BRACKETS.finditer(text):
+        if any(start <= match.start() < end for start, end in urls):
+            continue
         inner = match.group(1) if match.group(1) is not None else match.group(2)
         prefix = _SOURCE_PREFIX.search(text[:match.start()])
         if ((prefix and re.fullmatch(identifier, inner.strip(), re.I))
@@ -94,6 +105,42 @@ def citation_prose_lines(text):
     for start, end in reversed(spans):
         text = text[:start] + text[end:]
     return tuple(re.sub(r'\s+', '', line) for line in text.splitlines())
+
+
+def apply_citation_fixes(text, fixes, evidence):
+    """Apply bounded, explicit attribution patches without regenerating prose.
+
+    Only whole citation tokens recognized by the prose comparison are writable.
+    Bare numbers, business links, dates and arbitrary substrings are not tokens.
+    The final binder still checks every reference against the frozen call frame.
+    """
+    if (not isinstance(fixes, list) or not 1 <= len(fixes) <= 32
+            or not isinstance(text, str)):
+        raise CitationError('citation_repair_prose_changed')
+    replacements = {}
+    for fix in fixes:
+        if not isinstance(fix, dict) or set(fix) != {'from', 'to'}:
+            raise CitationError('citation_repair_prose_changed')
+        before, after = fix['from'], fix['to']
+        if (not isinstance(before, str) or not 1 <= len(before) <= 2048
+                or '\n' in before or '\r' in before or before != before.strip()
+                or any(citation_prose_lines(before))
+                or not isinstance(after, str) or len(after) > 256
+                or not re.fullmatch(r'【来源:[1-9][0-9]*(?:,[1-9][0-9]*)*】', after)):
+            raise CitationError('citation_repair_prose_changed')
+        numbers = [int(value) for value in after[4:-1].split(',')]
+        if any(number > len(evidence) for number in numbers):
+            raise CitationError('citation_out_of_range')
+        if before in replacements or before not in text:
+            raise CitationError('citation_repair_prose_changed')
+        replacements[before] = after
+    # Simultaneous replacement prevents one patch from rewriting another patch's
+    # output. Longer exact tokens win when a short label also appears in a URL.
+    pattern = re.compile('|'.join(re.escape(value) for value in sorted(replacements, key=len, reverse=True)))
+    revised = pattern.sub(lambda match: replacements[match.group()], text)
+    if citation_prose_lines(text) != citation_prose_lines(revised):
+        raise CitationError('citation_repair_prose_changed')
+    return revised
 
 
 def _valid_record(record):
@@ -192,7 +239,28 @@ def _normalize_labeled_sources(text, evidence):
         if any(number > len(evidence) for number in numbers):
             return match.group(0)
         return '【来源:' + match.group(1) + '】'
-    return marker.sub(replace, text)
+    text = marker.sub(replace, text)
+    # An explicit source label followed by a complete parenthesized integer list
+    # has the same meaning as 来源[1]. Never accept amounts, partial lists or dates.
+    parenthesized = re.compile(r'(?<![A-Za-z0-9_])(?:来源|sources?)[ \t]*[:：]?[ \t]*'
+                              r'(?:\(([1-9][0-9]*(?:[ \t]*[,，、;；][ \t]*[1-9][0-9]*)*)\)'
+                              r'|（([1-9][0-9]*(?:[ \t]*[,，、;；][ \t]*[1-9][0-9]*)*)）)'
+                              r'(?=$|[ \t,，;；:：。!！?？、)）\]】]|\.(?![0-9]))', re.I)
+    # Recompute protected spans after the first normalization changed offsets.
+    protected = [match.span() for match in _BRACKETS.finditer(text)]
+    protected += [match.span() for match in _LINK.finditer(text)]
+    protected += [match.span() for match in re.finditer(r'https?://[^\s<>"\']+', text, re.I)]
+    protected += [match.span() for match in re.finditer(labels, text)]
+    def replace_parenthesized(match):
+        if any(start <= match.start() < end for start, end in protected):
+            return match.group()
+        numbers = match.group(1) or match.group(2)
+        try:
+            indexes = [int(value) for value in re.split(r'\s*[,，、;；]\s*', numbers)]
+        except ValueError:
+            return match.group()
+        return '【来源:' + numbers + '】' if all(value <= len(evidence) for value in indexes) else match.group()
+    return parenthesized.sub(replace_parenthesized, text)
 
 
 def bind_text(text, evidence, stage, part):
@@ -275,7 +343,7 @@ def _bind_text(text, evidence, stage, part):
         raw = match.group(1) if match.group(1) is not None else match.group(2)
         inner = _INNER_PREFIX.match(raw.strip())
         prefix = _SOURCE_PREFIX.search(text[:match.start()])
-        marked = bool(_INNER_MARKER.match(raw.strip()) or prefix)
+        marked = bool(inner or _INNER_MARKER.match(raw.strip()) or prefix)
         if any(start <= match.start() < end for start, end in url_spans):
             return match.group(0)
         if not marked and any(start <= match.start() < end for start, end in protected):
