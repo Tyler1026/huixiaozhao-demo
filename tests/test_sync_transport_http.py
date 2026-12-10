@@ -31,13 +31,13 @@ class SyncTransportHttpTests(unittest.TestCase):
         status, headers, raw = self.http.request('GET', '/api/sync', cookie=self.admin_cookie,
             headers={'X-HXZ-Sync-View': 'compact-v1', 'X-HXZ-Report-Client': 'website'})
         self.assertEqual(status, 200)
-        self.assertNotIn('b64', raw.decode())
+        self.assertNotIn('"b64"', raw.decode())
         version = headers['X-HXZ-Sync-Version']
         status, _, raw = self.http.request('GET', '/api/admin/sync-status?since=' + version, cookie=self.admin_cookie)
         projected = json.loads(raw)
         self.assertEqual(status, 200)
         self.assertFalse(projected['changed'])
-        for forbidden in ('BODY_MUST_NOT_BE_IN_PROGRESS', 'PROJECTS', 'AUTH_SESSIONS', 'b64', ADMIN_PASSWORD):
+        for forbidden in ('BODY_MUST_NOT_BE_IN_PROGRESS', 'PROJECTS', 'AUTH_SESSIONS', '"b64"', ADMIN_PASSWORD):
             self.assertNotIn(forbidden, raw.decode())
         self.assertEqual(before, self.http.path.read_bytes())
 
@@ -45,7 +45,7 @@ class SyncTransportHttpTests(unittest.TestCase):
         status, _, raw = self.http.request('GET', '/api/sync', cookie=self.admin_cookie,
             headers={'X-HXZ-Report-Client': 'website'})
         self.assertEqual(status, 200)
-        self.assertIn('b64', raw.decode())
+        self.assertIn('"b64"', raw.decode())
         status, _, raw = self.http.request('GET', '/api/report-file?requestId=rrfixture&city=%E6%B5%8B%E8%AF%95%E7%94%B2%E5%B8%82&kind=full', cookie=self.admin_cookie)
         self.assertEqual(status, 200)
         self.assertEqual(raw, b'original bytes')

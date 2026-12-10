@@ -8,6 +8,17 @@ from report_service.openai_auxiliary import _government_url, _OriginalText
 
 
 class OpenAIAuxiliaryTests(unittest.TestCase):
+    def test_cited_relevant_original_is_not_discarded_by_uncited_government_results(self):
+        cited='https://news.example/huzhou-economic-release'
+        def request(req,**kwargs):
+            return 200,json.dumps({'status':'completed','output':[
+                {'type':'web_search_call','status':'completed','action':{'sources':[
+                    {'url':f'https://statistics.gov.cn/definition-{i}'} for i in range(8)]}},
+                {'type':'message','content':[{'annotations':[{'type':'url_citation','url':cited}]}]}
+            ]}).encode(),req.full_url
+        result=OpenAIAuxiliarySearch('test-key','test-model').discover('湖州市 GDP 总量',request,max_sources=2)
+        self.assertEqual(result,[cited,'https://statistics.gov.cn/definition-0'])
+
     def test_completed_search_sources_survive_incomplete_generated_summary(self):
         def request(req,**kwargs):
             return 200,json.dumps({'status':'incomplete','output':[{'type':'web_search_call',
@@ -128,6 +139,22 @@ class OpenAIAuxiliaryTests(unittest.TestCase):
             evidence=FullLiveProvider(provider)._gather_evidence('economy','经济总量','离线城',{},mode='standard')
         self.assertTrue(evidence)
         self.assertTrue(all(row['retrieval']=='openai_discovery_original' for row in evidence))
+
+    def test_full_research_receives_the_late_city_passage_as_an_unchanged_excerpt(self):
+        from report_service.full_provider import FullLiveProvider
+        provider=self.provider();provider._openai_search_first=True
+        fact='湖州市2025年地区生产总值4452.8亿元，同比增长5.9%。'
+        text='目录及其他地区材料。'*1000+'\n'+fact+'\n'+'本市指标原文。'*500
+        source={'url':'https://statistics.gov.cn/huzhou-release','text':text}
+        with patch.object(provider._auxiliary,'discover',return_value=[source['url']]), \
+             patch('backend.public_originals.fetch_public_originals',return_value=[source]), \
+             patch.object(provider,'_primary_search',side_effect=AssertionError('No legacy search')):
+            evidence=FullLiveProvider(provider)._gather_evidence('economy','经济总量','浙江省湖州市',{},mode='standard')
+        self.assertTrue(evidence)
+        for entry in evidence:
+            self.assertIn(fact,entry['excerpt'])
+            self.assertIn(entry['excerpt'],text)
+            self.assertLessEqual(len(entry['excerpt']),3000)
 
     def test_original_reader_rejects_private_resolution_and_non_government_host(self):
         with self.assertRaises(ValueError):_government_url('https://example.com/a')
