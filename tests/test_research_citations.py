@@ -309,9 +309,30 @@ class ResearchCitationTests(unittest.TestCase):
                     live(transport)._chat_part('policy', '省市政策', 'OFFLINE城', '', [evidence('policy')])
                 self.assertEqual(len(transport.chats), 2)
 
+    def test_explicit_attribution_links_can_be_rebound_but_business_urls_and_facts_cannot_change(self):
+        records=[evidence('current')]
+        for original in (body('政策支持100亿元','省市政策来源1：https://stats.gov.cn/old'),
+                         body('政策支持100亿元','来源：https://stats.gov.cn/old'),
+                         body('政策支持100亿元','[来源](https://stats.gov.cn/old)')):
+            with self.subTest(original=original[:90]):
+                transport=Transport([],[original,body('政策支持100亿元','【来源:1】')])
+                result=live(transport)._chat_part('policy','省市政策','OFFLINE城','',records)
+                self.assertIn(ROOT+'current',json.loads(result)['text'])
+                self.assertEqual(len(transport.chats),2)
+        for original,revised in (
+            (body('企业官网 https://stats.gov.cn/identity','来源[999]'),body('企业官网 '+ROOT+'current','【来源:1】')),
+            (body('企业官网 [公司甲](https://stats.gov.cn/identity)','来源[999]'),body('企业官网 [公司甲]('+ROOT+'current)','【来源:1】')),
+            (body('企业官网 [来源科技](https://stats.gov.cn/identity)','来源[999]'),body('企业官网 [来源科技]('+ROOT+'current)','【来源:1】')),
+            (body('投资100亿元','来源：https://stats.gov.cn/old'),body('投资200亿元','【来源:1】')),
+            (body('2025年','来源：https://stats.gov.cn/old'),body('2026年','【来源:1】'))):
+            with self.subTest(original=original[:90]),self.assertRaisesRegex(provider.FullProviderError,'research citation reference is invalid'):
+                live(Transport([],[original,revised]))._chat_part('policy','省市政策','OFFLINE城','',records)
+
     def test_policy_citation_repair_preserves_dates_bare_numbers_and_ordinary_brackets(self):
         for old, new in [('数据来源：2025年统计公报', '数据来源：2026年统计公报'),
                          ('有3个项目', '有4个项目'), ('政策[2025]版', '政策[2026]版'),
+                         ('说明[来源于2025年公报]', '说明[来源于2026年公报]'),
+                         ('财政与投资来源100亿元', '财政与投资来源200亿元'),
                          ('适用[高端制造]企业', '适用[全部]企业')]:
             with self.subTest(old=old):
                 transport = Transport([], [body(old, '来源[999]'), body(new, '【来源:1】')])
