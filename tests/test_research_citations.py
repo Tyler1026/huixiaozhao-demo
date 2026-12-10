@@ -225,7 +225,7 @@ class ResearchCitationTests(unittest.TestCase):
 
     def test_citation_diagnostic_reasons_are_static_and_preserve_safe_error_text(self):
         cases = [('claim [1]', 'citation_unmarked_number'), ('来源[999]', 'citation_out_of_range'),
-                 ('来源[bad]', 'citation_malformed_marker'), ('来源:1', 'citation_unbound_marker'),
+                 ('来源[bad]', 'citation_malformed_marker'), ('来源:1亿元', 'citation_unbound_marker'),
                  ('claim （交通网络来源1）', 'citation_prior_label'),
                  ('claim https://private.test/SECRET', 'citation_unknown_url'),
                  ('[SECRET](javascript:alert)', 'citation_unsafe_link')]
@@ -318,24 +318,39 @@ class ResearchCitationTests(unittest.TestCase):
                 with self.assertRaisesRegex(provider.FullProviderError, 'research citation reference is invalid'):
                     live(transport)._chat_part('policy', '省市政策', 'OFFLINE城', '', [evidence('policy')])
 
-    def test_unbracketed_source_numbers_cannot_silently_create_empty_frames(self):
+    def test_unbracketed_labeled_source_numbers_bind_to_current_sources_without_empty_frames(self):
         for marker in ('来源:1', '来源：1', '来源 1', '来源1',
-                       'source:1', 'Source: 1', 'sources 1',
-                       '来源:0', '来源:-1', '来源:999', '来源:\n1',
+                       'source:1', 'Source: 1', 'sources 1'):
+            with self.subTest(marker=marker):
+                raw=f'OFFLINE 2025年投资100亿元 ({marker}).'
+                bound,frame=bind_text(raw,[evidence('only')],'competition','竞对地区')
+                self.assertIn(ROOT+'only',bound)
+                self.assertIn('2025年投资100亿元',bound)
+                self.assertEqual(frame['references'],[1])
+                self.assertEqual(comparison_keys([bound],[frame]),comparison_keys([raw]))
+        for marker in ('来源:0', '来源:-1', '来源:999', '来源:\n1', '来源:1亿元', '来源:1.5',
+                       '来源:1,999bad', '来源:1,-2', '来源:1,2bad',
                        '[附注：来源:1]', '[note: source:1]', '来源(1)', '来源：−1'):
             with self.subTest(marker=marker), self.assertRaises(CitationError):
                 bind_text(f'OFFLINE claim ({marker}).', [evidence('only')],
                           'competition', '竞对地区')
 
-    def test_unbracketed_marker_in_provider_fails_as_safe_citation_quality(self):
-        transport = Transport([evidence('only')], [body('bad', '来源:1 SECRET_TEXT')] * 2)
-        with self.assertRaises(provider.FullProviderError) as caught:
-            live(transport).run_part('transport', '交通网络', {'city': 'OFFLINE城'}, {})
-        self.assertEqual(caught.exception.failure_code, 'quality')
-        diagnostic = worker._failure_diagnostics(caught.exception, 'provider', 'transport', '交通网络')
-        self.assertEqual(diagnostic['issues'], ['citation_reference'])
-        self.assertNotIn('SECRET_TEXT', json.dumps(diagnostic))
-        self.assertNotIn(ROOT, json.dumps(diagnostic))
+    def test_real_provider_binds_labeled_marker_without_spending_a_correction_call(self):
+        transport = Transport([evidence('only')], [body('point', '来源:1')])
+        out=live(transport).run_part('transport','交通网络',{'city':'OFFLINE城'},{})
+        self.assertEqual(len(transport.chats),1)
+        self.assertEqual(out['metadata']['citation_frames'][0]['references'],[1])
+        self.assertIn(ROOT+'only',out['text'])
+
+    def test_labeled_normalization_keeps_mixed_reference_order_and_rejects_old_labels(self):
+        records=[evidence('one'),evidence('two')]
+        raw='投资100亿元 来源2。2025年产能 来源[1]。来源2：公开原文。'
+        bound,frame=bind_text(raw,records,'economy','财政与投资')
+        self.assertEqual(frame['references'],[2,1,2])
+        self.assertEqual(comparison_keys([bound],[frame]),comparison_keys([raw]))
+        for text in ('claim 交通网络来源1 来源:1','claim 来源:1 https://stats.gov.cn/not-in-frame'):
+            with self.subTest(text=text), self.assertRaises(CitationError):
+                bind_text(text,records,'economy','财政与投资')
 
     def test_source_number_guard_preserves_supported_markers_urls_and_normal_prose(self):
         source = evidence('doc?source:1&来源:2')
