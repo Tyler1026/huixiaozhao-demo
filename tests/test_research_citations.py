@@ -226,7 +226,12 @@ class ResearchCitationTests(unittest.TestCase):
 
     def test_citation_diagnostic_reasons_are_static_and_preserve_safe_error_text(self):
         cases = [('claim [1]', 'citation_unmarked_number'), ('来源[999]', 'citation_out_of_range'),
-                 ('来源[bad]', 'citation_malformed_marker'), ('来源:1亿元', 'citation_unbound_marker'),
+                 ('来源[bad]', 'citation_malformed_marker'), ('来源:1亿元', 'citation_unbound_before_unit'),
+                 ('[附注：来源:1]', 'citation_unbound_in_bracket'),
+                 ('来源1《公报》', 'citation_unbound_before_annotation'),
+                 ('来源1显示数据', 'citation_unbound_before_word'),
+                 ('来源(1', 'citation_unbound_parenthesized'),
+                 ('来源:\n1', 'citation_unbound_multiline'),
                  ('claim （交通网络来源1）', 'citation_prior_label'),
                  ('claim https://private.test/SECRET', 'citation_unknown_url'),
                  ('[SECRET](javascript:alert)', 'citation_unsafe_link')]
