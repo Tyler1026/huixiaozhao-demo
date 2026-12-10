@@ -4143,7 +4143,7 @@ function rrDiagnosticInfo(r){
   if(!diagnostic||typeof diagnostic!=='object')return '';
   var text='最近失败：'+(diagnostic.stage||'未记录阶段')+' / '+(diagnostic.part||'未记录小节')+'；类别 '+(diagnostic.code||'未知')+'。';
   if(Array.isArray(diagnostic.issues)&&diagnostic.issues.length)text+=' 校验原因 '+diagnostic.issues.join('、')+'。';
-  var reasons={citation_unknown_url:'链接未出现在本次来源列表',citation_unsafe_link:'链接不符合安全要求',citation_prior_label:'误用了前序章节来源标签',citation_unmarked_number:'裸数字引用缺少来源标记',citation_malformed_marker:'来源标记格式无效',citation_out_of_range:'来源编号超出本次列表',citation_unbound_marker:'来源标记未闭合或未绑定',citation_repair_prose_changed:'引用修正改变了正文，已拒绝保存'};
+  var reasons={citation_unknown_url:'链接未出现在本次来源列表',citation_unsafe_link:'链接不符合安全要求',citation_prior_label:'误用了前序章节来源标签',citation_unmarked_number:'裸数字引用缺少来源标记',citation_malformed_marker:'来源标记格式无效',citation_out_of_range:'来源编号超出本次列表',citation_unbound_marker:'来源标记未闭合或未绑定',citation_repair_prose_changed:'引用修正改变了正文，已拒绝保存',citation_unbound_in_bracket:'来源编号混在其他括号说明中',citation_unbound_before_annotation:'来源编号后紧接注释或书名',citation_unbound_before_unit:'来源数字后紧接金额、年份或数量单位',citation_unbound_before_word:'来源编号后紧接正文文字',citation_unbound_parenthesized:'来源编号括号未闭合或格式无效',citation_unbound_multiline:'来源标记被跨行拆开'};
   if(Object.prototype.hasOwnProperty.call(reasons,diagnostic.citation_initial_reason))text+=' 初次引用问题：'+reasons[diagnostic.citation_initial_reason]+'。';
   if(Object.prototype.hasOwnProperty.call(reasons,diagnostic.citation_reason))text+=' 引用诊断：'+reasons[diagnostic.citation_reason]+'。';
   if(Number.isSafeInteger(diagnostic.line_count)&&Number.isSafeInteger(diagnostic.min_lines))text+=' 正文 '+diagnostic.line_count+' 行，要求 '+diagnostic.min_lines+' 行。';

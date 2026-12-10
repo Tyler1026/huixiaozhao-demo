@@ -30,7 +30,10 @@ _UNBOUND_SOURCE_NUMBER = re.compile(
     r'(?!\d{4}\s*(?:年|[-—–至到~～]\s*\d{4}\s*年))[-+−]?\d', re.I)
 CITATION_DIAGNOSTICS = frozenset({'citation_unknown_url', 'citation_unsafe_link',
     'citation_prior_label', 'citation_unmarked_number', 'citation_malformed_marker',
-    'citation_out_of_range', 'citation_unbound_marker', 'citation_repair_prose_changed'})
+    'citation_out_of_range', 'citation_unbound_marker', 'citation_repair_prose_changed',
+    'citation_unbound_in_bracket', 'citation_unbound_before_annotation',
+    'citation_unbound_before_unit', 'citation_unbound_before_word',
+    'citation_unbound_parenthesized', 'citation_unbound_multiline'})
 
 
 class CitationError(ValueError):
@@ -382,8 +385,29 @@ def _bind_text(text, evidence, stage, part):
     unbound = list(masked)
     for start, end in protected + resolved_spans:
         unbound[start:end] = ' ' * (end - start)
-    if _UNBOUND_SOURCE_NUMBER.search(''.join(unbound)):
-        raise CitationError('citation_unbound_marker')
+    unbound = ''.join(unbound)
+    unmatched = _UNBOUND_SOURCE_NUMBER.search(unbound)
+    if unmatched:
+        end = unmatched.end()
+        while end < len(unbound) and unbound[end].isdigit():
+            end += 1
+        suffix = unbound[end:]
+        if '\n' in unmatched.group() or '\r' in unmatched.group():
+            reason = 'citation_unbound_multiline'
+        elif any(start <= unmatched.start() < end for start, end in
+                 (match.span() for match in _BRACKETS.finditer(unbound))):
+            reason = 'citation_unbound_in_bracket'
+        elif '(' in unmatched.group() or '（' in unmatched.group():
+            reason = 'citation_unbound_parenthesized'
+        elif re.match(r'[ \t]*[（(《【\[]', suffix):
+            reason = 'citation_unbound_before_annotation'
+        elif re.match(r'[ \t]*(?:亿元|万元|元|万|亿|年|个|家|人|项|条|%)', suffix):
+            reason = 'citation_unbound_before_unit'
+        elif re.match(r'[ \t]*[A-Za-z\u4e00-\u9fff]', suffix):
+            reason = 'citation_unbound_before_word'
+        else:
+            reason = 'citation_unbound_marker'
+        raise CitationError(reason)
     if re.search(r'(?:来源|sources?)\s*[:：]?\s*[\[【]|(?<!\\)[\[【]\s*(?:来源|sources?\b|[-+]?\d)',
                  remaining, re.I):
         raise CitationError('citation_malformed_marker')
