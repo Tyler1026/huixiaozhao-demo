@@ -153,12 +153,53 @@ def comparison_keys(lines, frames=(), finalizations=()):
     return result
 
 
+def _normalize_labeled_sources(text, evidence):
+    """Canonicalize explicit inline source labels, never bare numeric facts."""
+    protected = [match.span() for match in _BRACKETS.finditer(text)]
+    protected += [match.span() for match in _LINK.finditer(text)]
+    protected += [match.span() for match in re.finditer(r'https?://[^\s<>"\']+', text, re.I)]
+    labels = '(?:' + '|'.join(re.escape(name) for name in _part_names()) + r')(?:[·._:#-][A-Za-z0-9]+)?来源[0-9]+'
+    protected += [match.span() for match in re.finditer(labels, text)]
+    marker = re.compile(r'(?<![A-Za-z0-9_])(?:来源|sources?)[ \t]*[:：]?[ \t]*'
+                        r'([1-9][0-9]*(?:[ \t]*[,，、;；][ \t]*[1-9][0-9]*)*)'
+                        r'(?=$|[ \t,，;；:：。!！?？、)）\]】]|\.(?![0-9]))', re.I)
+    def replace(match):
+        if any(start <= match.start() < end for start, end in protected):
+            return match.group(0)
+        if re.match(r'[ \t]*[,，、;；][ \t]*[-+−]?[0-9]', text[match.end():]):
+            return match.group(0)
+        try:
+            numbers = [int(number) for number in re.split(r'[ \t]*[,，、;；][ \t]*', match.group(1))]
+        except ValueError:
+            return match.group(0)
+        if any(number > len(evidence) for number in numbers):
+            return match.group(0)
+        return '【来源:' + match.group(1) + '】'
+    return marker.sub(replace, text)
+
+
 def bind_text(text, evidence, stage, part):
+    original = text
+    if stage in RESEARCH_STAGES and isinstance(text, str) and isinstance(evidence, (list, tuple)):
+        text = _normalize_labeled_sources(text, evidence)
+    bound, frame = _bind_text(text, evidence, stage, part)
+    if text != original:
+        # Hash original model lines, not an intermediate syntax normalization.
+        frame['model_text_sha256'] = _digest(original)
+        frame['line_bindings'] = [
+            {'bound_sha256': _digest(after.strip()), 'model_sha256': _digest(before.strip())}
+            for before, after in zip(original.splitlines(), bound.splitlines()) if before != after]
+        frame['id'] = _digest({key: value for key, value in frame.items() if key != 'id'})
+    return bound, frame
+
+
+def _bind_text(text, evidence, stage, part):
     """Resolve explicit local references before a part can be committed.
 
     The new syntax is 【来源:1】; existing unambiguous 来源[1] and grouped
     来源[1,2] are accepted too. Bare numeric brackets are ambiguous and fail
-    closed. Unbracketed source numbers also fail rather than bypass binding.
+    closed. Explicit labeled numbers are normalized by bind_text first;
+    malformed or unknown labels still fail rather than bypass binding.
     Explicit URLs/Markdown links must use exact current-frame URLs;
     ordinary brackets retain their text. The first use defines a part-qualified
     label with the exact URL; repeated uses refer to it without duplicating URLs.
@@ -256,10 +297,11 @@ def bind_text(text, evidence, stage, part):
     unbound = list(masked)
     for start, end in protected + resolved_spans:
         unbound[start:end] = ' ' * (end - start)
-    if (_UNBOUND_SOURCE_NUMBER.search(''.join(unbound))
-            or re.search(r'(?:来源|sources?)\s*[:：]?\s*[\[【]|(?<!\\)[\[【]\s*(?:来源|sources?\b|[-+]?\d)',
-                         remaining, re.I)):
+    if _UNBOUND_SOURCE_NUMBER.search(''.join(unbound)):
         raise CitationError('citation_unbound_marker')
+    if re.search(r'(?:来源|sources?)\s*[:：]?\s*[\[【]|(?<!\\)[\[【]\s*(?:来源|sources?\b|[-+]?\d)',
+                 remaining, re.I):
+        raise CitationError('citation_malformed_marker')
     frame = {'version': 1, 'stage': stage, 'part': part, 'sources': sources,
              'references': used, 'explicit_url_references': explicit_urls,
              'model_text_sha256': _digest(text), 'bound_text_sha256': _digest(bound),
