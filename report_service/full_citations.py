@@ -68,11 +68,28 @@ def citation_prose_lines(text):
     Keep numbers, qualifications, ordinary brackets, punctuation and line order.
     A repair that cannot be compared conservatively must fail, not rewrite facts.
     """
+    # A URL is removable only when it is explicitly an attribution. Preserve
+    # bare business/identity URLs and the text of named Markdown links.
+    identifier = r'(?:[+\-−]?[0-9]+(?:[ \t]*[,，、;；-][ \t]*[0-9]+)*|unknown|bad|未知)'
+    source_id = r'(?:来源|sources?)[ \t]*[:：]?[ \t]*' + identifier
+    def citation_link(match):
+        anchor = match.group(0).split('](', 1)[0][1:]
+        if re.fullmatch(r'(?:来源|sources?)|' + source_id, anchor, re.I) or anchor in {'原文','官方原文','政策原文','统计原文','出处'}:
+            return '[' + anchor + ']'
+        return match.group(0)
+    text = _LINK.sub(citation_link, text)
+    url = r'https?://[^\s<>"\'()（）\[\]{}，；。！？、]+'
+    label = ('(?:' + '|'.join(re.escape(name) for name in _part_names()) + r')来源[1-9][0-9]*'
+             r'(?=$|[\s:：;；,，。!?！？()（）\[\]{}]|\.(?![0-9]))')
+    text = re.sub(label + r'(?:[：:][ \t]*' + url + r')?', '', text)
+    text = re.sub(r'(?:来源|sources?)[ \t]*[：:][ \t]*' + url, '', text, flags=re.I)
     spans = []
     for match in _BRACKETS.finditer(text):
         inner = match.group(1) if match.group(1) is not None else match.group(2)
         prefix = _SOURCE_PREFIX.search(text[:match.start()])
-        if prefix or _INNER_MARKER.match(inner):
+        if ((prefix and re.fullmatch(identifier, inner.strip(), re.I))
+                or re.fullmatch(source_id, inner.strip(), re.I)
+                or inner.strip().casefold() in {'来源','source','sources'}):
             spans.append((prefix.start() if prefix else match.start(), match.end()))
     for start, end in reversed(spans):
         text = text[:start] + text[end:]
