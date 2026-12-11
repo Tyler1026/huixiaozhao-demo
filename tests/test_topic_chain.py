@@ -5,7 +5,7 @@ import json
 import unittest
 
 from backend.topic_chain import (TopicChainError, build_chain, chain_prompt,
-    chain_source_catalog, classify_node, normalize_chain_plan, research_facets)
+    chain_source_catalog, classify_node, normalize_chain_plan, research_facets, taxonomy_for_topic)
 from backend.topic_research import research_topic, search_plan, select_source_paragraphs
 from report_service.full_contract import canonical_url
 from report_service.providers import OpenAIResearchProvider
@@ -100,6 +100,42 @@ class SourceBindingTests(unittest.TestCase):
 
 
 class ClassificationTests(unittest.TestCase):
+    def test_automotive_component_directions_do_not_use_hydrogen_storage_taxonomy(self):
+        topics = ('新能源汽车高端零部件', '新能源车零部件补链',
+                  'QA-HZ-1211-A亿元级新能源汽车高端零部件', '智能网联车辆关键部件')
+        for topic in topics:
+            with self.subTest(topic=topic):
+                taxonomy = taxonomy_for_topic(topic)
+                self.assertEqual(taxonomy['id'], 'automotive-components-v1')
+                self.assertNotIn('制储氢', taxonomy['description'])
+                for name, lane in [('车规级芯片', '上游'), ('碳纤维复合材料', '上游'),
+                                   ('高性能自动检测设备', '上游'), ('工装设备', '上游'),
+                                   ('域控制器产品', '中游'), ('汽车底盘零部件', '中游'),
+                                   ('新能源汽车驱动电机', '中游'), ('新能源汽车结构件', '中游'),
+                                   ('售后服务', '下游'), ('新能源汽车动力电池溯源信息管理', '下游')]:
+                    self.assertEqual(classify_node(name, topic)['lane'], lane, name)
+        self.assertEqual(taxonomy_for_topic('新能源汽车整车研发制造')['id'], 'automotive-vehicle-v1')
+        self.assertEqual(classify_node('动力电池', '新能源汽车整车研发制造')['lane'], '上游')
+        self.assertEqual(classify_node('整车总装', '新能源汽车整车研发制造')['lane'], '中游')
+        self.assertEqual(classify_node('动力电池回收', '新能源汽车整车研发制造')['lane'], '待归类')
+
+    def test_automotive_addition_preserves_other_industries_and_does_not_invent_local_strength(self):
+        for topic, expected in [('专用汽车供应链', 'special-vehicle-v1'),
+                                ('氢基能源装备', 'energy-equipment-v1'),
+                                ('新能源储能装备', 'energy-equipment-v1'),
+                                ('聚变能源', 'fusion-v1')]:
+            self.assertEqual(taxonomy_for_topic(topic)['id'], expected)
+        topic = '新能源汽车高端零部件'
+        quote = '闵行区规划支持车规级芯片与汽车底盘零部件协同研发，相关项目按规划分阶段推进。'
+        bundle = research([quote], topic=topic)
+        result = normalize_chain_plan(plan(bundle, ['车规级芯片', '汽车底盘零部件']), bundle,
+                                      {'city':'闵行区','topic':topic})
+        self.assertEqual(len(nodes(result)), 2)
+        for node in nodes(result):
+            self.assertEqual(node['level'], 'unknown')
+            self.assertEqual(node['status'], 'planned')
+            self.assertEqual(node['local_leaders'], [])
+
     def test_disclosed_taxonomy_for_each_supported_industry(self):
         cases = [
             (TOPIC, '低成本姿控部件', '上游'), (TOPIC, '商业火箭总装测试', '中游'), (TOPIC, '空间信息应用服务', '下游'),

@@ -75,6 +75,22 @@ _TAXONOMIES = (
          '上游': ('培养基', '试剂', '耗材', '滤器', '过滤膜', '层析介质', '色谱填料', '生物反应袋', '生物反应器', '层析系统', '药用辅料', '生物辅料', '高端辅料', '原辅料', '关键原材料', '原料药', '生物材料', '实验材料', '核酸原料', '一次性管路', '一次性储配液袋膜材'),
          '中游': ('药品研发', '药物研发', '药品制造', '药品生产', '药物制造', '生物药', '制剂', '疫苗', '抗体药物', 'CDMO', 'CMO', 'CRO', '合同研发生产组织', '医疗器械制造', '医疗器械研发', '基因测序仪', '体外诊断仪器', '医疗机器人', '影像设备', '植介入器械', '植介入设备', '医疗检测器械'),
          '下游': ('医药流通', '药品流通', '医药零售', '药品零售', '药房', '医疗服务', '终端医疗服务', '诊疗服务')}},
+    # Automotive directions must precede generic energy matching: the word
+    # "新能源汽车" describes vehicles, not a hydrogen/storage equipment chain.
+    {'id': 'automotive-components-v1', 'label': '汽车零部件与制造配套',
+     'topic': r'(?:汽车|新能源车|智能网联车(?:辆)?).{0,12}(?:零部件|零配件|结构件|配件|部件)',
+     'description': '相对汽车零部件制造，上游为材料、车规芯片及制造检测装备；中游为零部件研发制造与集成；下游为整车应用、验证、售后及追溯服务。分类仅表示一般产业角色，不代表本地已具备能力。',
+     'terms': {
+         '上游': ('车规级芯片', '车规芯片', '电子元器件', '碳纤维复合材料', '高性能工程塑料', '高强度钢', '铝合金', '特种橡胶', '关键生产装备', '高端试验仪器', '高性能自动检测设备', '工装设备', '加工设备'),
+         '中游': ('汽车零部件', '新能源汽车零部件', '汽车底盘零部件', '零部件制造', '零部件生产', '结构件', '智能座舱', '域控制器', '驱动电机', '电驱动总成', '车载电源', '电力电子', '逆变器', '线控执行系统', '线控底盘', '动力电池', '电池管理系统', '汽车智能车灯', '电子照明系统'),
+         '下游': ('整车应用', '整车配套', '检验检测服务', '测试验证服务', '售后服务', '运行安全状态监测平台', '溯源信息管理', '回收利用服务')}},
+    {'id': 'automotive-vehicle-v1', 'label': '汽车整车与配套应用',
+     'topic': r'汽车|新能源车|智能网联车辆',
+     'description': '相对汽车整车产业，上游为材料、芯片、电池、电机与关键零部件；中游为整车研发制造、总装和系统集成；下游为销售、充换电、运营、售后与回收服务。分类仅表示一般产业角色，不代表本地已具备能力。',
+     'terms': {
+         '上游': ('车规级芯片', '车规芯片', '车用材料', '动力电池', '驱动电机', '电池管理系统', '汽车零部件', '结构件', '智能座舱', '域控制器', '线控底盘', '车载电源'),
+         '中游': ('整车制造', '整车研发', '整车总装', '整车集成', '汽车制造', '汽车整车', '新能源汽车制造', '整车生产线'),
+         '下游': ('汽车销售', '汽车运营', '充电服务', '充电站', '换电站', '售后服务', '维修服务', '动力电池回收', '回收利用服务')}},
     {'id': 'energy-equipment-v1', 'label': '能源装备', 'topic': r'能源|氢|储能|燃料电池',
      'description': '上游为材料与关键部件；中游为制储氢、能量转换和储能装备；下游为能源站建设运营及应用服务。',
      'terms': {
@@ -103,7 +119,7 @@ _EXPLICIT_CURRENT = re.compile(r'目前|当前|现有|现已|截至20\d{2}年')
 _EXPLICIT_COMPLETED = re.compile(r'已(?:经)?(?:建成|投产|完成|形成|实现|具备|开展|推出|交付|布局|投入|有)')
 _METRIC_NAME = re.compile(r'(?:规模|效率|增速|增长率|占比|比例|比重|营业收入|营收|产值|利润|指标|产能)$|年产\s*\d|每年\s*\d')
 _DERIVED = {'report', 'generated_report', 'analysis', 'recommendation', 'derived', 'saved_note', 'uploaded_excerpt', 'user'}
-_PLATFORM_TERMS = {'商业火箭', '运载火箭', '商业卫星', '卫星平台', 'eVTOL', '生物药', '疫苗', '燃料电池', '液流电池', '储能电池', '储能系统', '聚变堆', '聚变装置', '托卡马克'}
+_PLATFORM_TERMS = {'商业火箭', '运载火箭', '商业卫星', '卫星平台', 'eVTOL', '生物药', '疫苗', '燃料电池', '液流电池', '储能电池', '储能系统', '动力电池', '聚变堆', '聚变装置', '托卡马克'}
 _DOMAIN_CUES = {
     'special-vehicle-v1': r'专用车|专用汽车|专汽',
     'edible-fungi-v1': r'香菇|食用菌|菌种|菌棒|基料',
@@ -111,6 +127,8 @@ _DOMAIN_CUES = {
     'aviation': r'航空(?!航天)|飞机|机载|大飞机|民航|航空动力',
     'low-altitude-v1': r'低空|无人机|eVTOL|通航|垂直起降',
     'biopharma-v1': r'生物医药|医药|制药|药品|药物|医疗|核酸|疫苗',
+    'automotive-components-v1': r'汽车|新能源车|车规|智能座舱|域控制器|电驱动',
+    'automotive-vehicle-v1': r'汽车|新能源车|整车|智能网联车辆|车规',
     'energy-equipment-v1': r'氢能|氢基|制氢|储氢|储能|燃料电池|光伏|风电|电网',
     'fusion-v1': r'聚变|托卡马克|仿星器|氚|等离子体',
 }
@@ -301,8 +319,10 @@ def _topic_supports(name, quote, topic):
                    for sentence in re.split(r'[。；;!?！？\n]', quote))
     if current not in _DOMAIN_CUES:
         return True
+    automotive = {'automotive-components-v1', 'automotive-vehicle-v1'}
     foreign = [pattern for key, pattern in _DOMAIN_CUES.items()
-               if key != current and not (key == 'aviation' and current == 'low-altitude-v1')]
+               if key != current and not (key == 'aviation' and current == 'low-altitude-v1')
+               and not (current in automotive and key in automotive)]
     # "...航空产业链以及...航天产业链" binds an enumerated noun to
     # the domain on its own side, not to any word elsewhere in the paragraph.
     for sentence in re.split(r'[。；;!?！？\n]', quote):
