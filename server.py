@@ -1015,7 +1015,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._principal = require_session(self.headers, state, admin_config=self._account_config())
                 if path in ('/api/admin-reset', '/api/kb-clean', '/api/kb-upload',
                             '/api/kb-version', '/api/report-push-request', '/api/report-continue',
-                            '/api/report-pause', '/api/report-draft', '/api/report-repair', '/api/funnel-review-push',
+                            '/api/report-pause', '/api/report-draft', '/api/report-repair', '/api/report-archive', '/api/funnel-review-push',
                             '/api/funnel-resource-preview', '/api/enterprise-enrich'):
                     require_admin(self._principal)
                 self._scoped_state = scoped_sync_view(state, self._principal)
@@ -1130,6 +1130,13 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == '/api/kb-version':
             from backend.kb_admin import handle_kb_admin
             return handle_kb_admin(self, raw, self._account_session, self._account_config(), operation='version')
+
+        if path == '/api/report-archive':
+            if not (_PG_AVAIL and DATABASE_URL):
+                return error_response(self, AuthError(503, 'report_storage_unavailable', '报告服务暂不可用'))
+            from backend.report_archive import handle_archive
+            from report_service.full_postgres import PostgresFullStore
+            return handle_archive(self, raw, _sync_transaction, self._account_config(), PostgresFullStore(DATABASE_URL))
 
         if path in ('/api/report-continue', '/api/report-pause', '/api/report-draft', '/api/report-repair'):
             from backend.auth_routes import respond

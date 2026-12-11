@@ -55,6 +55,7 @@ function _rrMergeRequests(srv){
     var loc=REPORT_REQUESTS.find(function(r){return r.id===sr.id;});
     if(!loc){REPORT_REQUESTS.push(sr);changed=true;}
     else{
+      if((sr.archiveVersion||0)<(loc.archiveVersion||0))return;
       if(loc.engine==='full-v1'&&sr.engine===loc.engine){
         if(loc.engineReportId&&sr.engineReportId&&loc.engineReportId!==sr.engineReportId)return;
         var beforeVersion=_rrPolicyVersion(loc),nextVersion=_rrPolicyVersion(sr);

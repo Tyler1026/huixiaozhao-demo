@@ -335,6 +335,8 @@ def website_report_for_admin(state, request_id):
                if valid_request(row) and row['id'] == request_id]
     if len(matches) != 1 or matches[0].get('engine') != ENGINE:
         raise AuthError(404, 'report_not_found', '未找到对应的独立报告任务')
+    if matches[0].get('archived'):
+        raise AuthError(409, 'report_archived', '请先从已归档任务中恢复，再操作报告')
     return matches[0]
 
 
@@ -527,7 +529,7 @@ class WebsiteQueue:
             state = json.loads(session.read())
             changed = False
             for r in state.get('REPORT_REQUESTS') or []:
-                if not valid_request(r):
+                if not valid_request(r) or r.get('archived'):
                     continue
                 if r.get('engine') == ENGINE and r.get('status') == 'cancelled':
                     self.store.cancel(TENANT, report_id(r['id']))
@@ -585,12 +587,12 @@ class WebsiteQueue:
                     state = json.loads(session.read())
                     target = next((x for x in state.get('REPORT_REQUESTS') or []
                                    if x.get('id') == r.get('id') and x.get('engine') == ENGINE), None)
-                    if target and target.get('status') != 'cancelled':
+                    if target and not target.get('archived') and target.get('status') != 'cancelled':
                         target.update(deliveryError='delivery_retry', deliveryRetryAt=time.time() + 120)
                         self._save(session, state)
 
     def _mirror_request(self, r):
-        if r.get('engine') != ENGINE or not valid_request(r):
+        if r.get('archived') or r.get('engine') != ENGINE or not valid_request(r):
             return
         rid = report_id(r['id'])
         if r.get('status') == 'cancelled':
@@ -630,7 +632,7 @@ class WebsiteQueue:
             state = json.loads(session.read())
             target = next((x for x in state.get('REPORT_REQUESTS') or []
                            if x.get('id') == r['id'] and x.get('engine') == ENGINE), None)
-            if not target or (target.get('status') == 'cancelled' and job['status'] != 'completed'):
+            if not target or target.get('archived') or (target.get('status') == 'cancelled' and job['status'] != 'completed'):
                 return
             before = copy.deepcopy(target)
             self._apply_progress(target, job, files)

@@ -15,10 +15,11 @@ PROGRESS_FIELDS = frozenset(('id', 'city', 'province', 'projectKey', 'by', 'ts',
     'stallMs', 'gapMs', 'gapCount', 'etaMin', 'stageCur', 'stageDone', 'stageTotal',
     'stageName', 'engineStatus', 'failureCode',
     'failReason', 'retryAt', 'stage', 'attempts', 'executionPolicy', 'lastDiagnostic', 'pushed',
-    'pushRequested', 'publicationSkipped', 'deliveryError', 'deliveryRetryAt'))
+    'pushRequested', 'publicationSkipped', 'deliveryError', 'deliveryRetryAt',
+    'archived', 'archiveVersion', 'archivedAt', 'archivedBy'))
 STATIC_FIELDS = ('id', 'city', 'province', 'projectKey', 'by', 'ts', 'engine',
                  'engineReportId', 'scheduledMonth', 'autoPublish', 'pushed',
-                 'publicationSkipped', 'files')
+                 'publicationSkipped', 'files', 'archived', 'archiveVersion')
 
 
 def compact_requested(headers):
