@@ -289,7 +289,9 @@ def session_cookie_scope(headers):
     return 'admin' if path == '/ops' or path.startswith('/ops/') else 'user' if path in ('/', '/app') or path.startswith('/app/') else ''
 
 
-def _cookie_token(headers, token):
+def _cookie_token(headers, token, *, scope=None):
+    if scope not in (None, 'admin', 'user'):
+        return None
     if token is not None:
         return token
     if headers is None:
@@ -301,7 +303,7 @@ def _cookie_token(headers, token):
             return None
         cookies = SimpleCookie()
         cookies.load(cookie_header)
-        scope = session_cookie_scope(headers)
+        scope = session_cookie_scope(headers) if scope is None else scope
         scoped_name = SESSION_COOKIE_NAME + '_' + scope if scope else SESSION_COOKIE_NAME
         if scoped_name in cookies:
             return cookies[scoped_name].value
@@ -376,7 +378,11 @@ def resolve_principal(headers, state, admin_config=None, *, token=None, now=None
     return _principal(username, record, active)
 
 
-def require_session(headers, state, admin_config=None, *, token=None, now=None):
+def require_session(headers, state, admin_config=None, *, token=None, now=None, cookie_scope=None):
+    if cookie_scope is not None:
+        if cookie_scope not in ('admin', 'user') or token is not None:
+            raise AuthError(401, 'auth_required', '请重新登录')
+        token = _cookie_token(headers, None, scope=cookie_scope) or ''
     principal = resolve_principal(headers, state, admin_config, token=token, now=now)
     if principal is None:
         raise AuthError(401, 'auth_required', '请重新登录')

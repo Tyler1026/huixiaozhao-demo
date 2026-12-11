@@ -5,6 +5,7 @@ load deployment credentials). Authentication, sessions and file transactions
 are the production implementations; only storage location/config are injected.
 """
 import ast
+import base64
 import concurrent.futures
 import hashlib
 import http.client
@@ -150,6 +151,39 @@ class AuthHttpTests(unittest.TestCase):
     def setUp(self):
         self.http = HttpFixture().__enter__()
         self.addCleanup(self.http.__exit__)
+
+    def test_scoped_admin_report_download_without_referer(self):
+        status, headers, _ = self.http.request('POST', '/api/auth/login',
+            {'username': 'offline-admin', 'password': ADMIN_PASSWORD},
+            headers={'Referer': self.http.origin + '/ops'})
+        self.assertEqual(status, 200)
+        cookie = headers['Set-Cookie'].split(';', 1)[0]
+        self.assertTrue(cookie.startswith('hxz_session_admin='))
+        state = self.http.state()
+        state['REPORT_REQUESTS'] = [{'id': 'rrdownload', 'city': 'A', 'status': 'done',
+            'files': [{'kind': kind, 'b64': base64.b64encode((kind + ' original').encode()).decode()}
+                      for kind in ('full', 'short', 'research')]}]
+        self.http.replace(state)
+        route = '/api/report-file?requestId=rrdownload&city=A&kind='
+        self.assertEqual(self.http.request('GET', route + 'full', cookie=cookie)[0], 401)
+        for kind in ('full', 'short', 'research'):
+            with self.subTest(kind=kind):
+                status, _, raw = self.http.request('GET', route + kind + '&downloadScope=admin', cookie=cookie)
+                self.assertEqual((status, raw), (200, (kind + ' original').encode()))
+        self.assertEqual(self.http.request('GET', '/api/sync?downloadScope=admin', cookie=cookie)[0], 401)
+        self.http.ns['os'].environ['HXZ_ADMIN_PASSWORD'] = 'changed-offline-password'
+        self.assertEqual(self.http.request('GET', route + 'full&downloadScope=admin', cookie=cookie)[0], 401)
+
+    def test_download_scope_never_grants_admin_or_accepts_ambiguous_hint(self):
+        user, _ = self.http.register()
+        route = '/api/report-file?requestId=rrdownload&city=A&kind=full&downloadScope=admin'
+        for cookie in (None, 'hxz_session_admin=forged', user):
+            with self.subTest(cookie=cookie):
+                self.assertIn(self.http.request('GET', route, cookie=cookie)[0], (401, 403))
+        for suffix in ('', 'user', 'admin&downloadScope=admin', 'admin&downloadScope=user'):
+            with self.subTest(suffix=suffix):
+                self.assertEqual(self.http.request('GET', route.rsplit('=', 1)[0] + '=' + suffix,
+                                                  cookie=user)[0], 400)
 
     def test_register_login_cookie_and_safe_current_view(self):
         cookie, result = self.http.register()

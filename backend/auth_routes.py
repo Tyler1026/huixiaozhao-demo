@@ -3,7 +3,7 @@ import gzip
 import json
 import math
 from http.cookies import SimpleCookie
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from .auth import (AuthError, SESSION_COOKIE_NAME, SESSION_TTL_SECONDS,
                    handle_auth, require_session, session_cookie_scope)
@@ -185,6 +185,23 @@ def dispatch_auth(handler, method, path, raw, session_factory, *, admin_config=N
 def require_admin(principal):
     if principal.get('scope') != 'admin':
         raise AuthError(403, 'admin_required', '此操作需要管理端权限')
+
+
+def require_download_session(headers, state, path, admin_config=None):
+    """An explicit workbench hint selects a cookie, never grants access.
+
+    Download managers may omit Referer. Only report-file GET uses this hint;
+    the actual opaque session, expiry and current admin credentials remain
+    mandatory. A project session cannot become an administrator via the URL.
+    """
+    scope = parse_qs(urlsplit(path).query, keep_blank_values=True).get('downloadScope')
+    if scope is None:
+        return require_session(headers, state, admin_config=admin_config)
+    if scope != ['admin']:
+        raise AuthError(400, 'invalid_download_scope', '下载工作台参数不正确')
+    principal = require_session(headers, state, admin_config=admin_config, cookie_scope='admin')
+    require_admin(principal)
+    return principal
 
 
 def sync_guard(headers, admin_config, access_guard, report_guard):

@@ -72,7 +72,7 @@ function downloadReqFile(reqId, kind){
   var meta=r.files.filter(function(m){return m.kind===kind;})[0];
   if(!meta && kind!=='research'){toast('当前报告没有该文件');return;}
   meta=meta||{name:r.city+'_完整研究附件.zip'};
-  var url='/api/report-file?requestId='+encodeURIComponent(reqId)+'&city='+encodeURIComponent(r.city)+'&kind='+encodeURIComponent(kind);
+  var url='/api/report-file?requestId='+encodeURIComponent(reqId)+'&city='+encodeURIComponent(r.city)+'&kind='+encodeURIComponent(kind)+'&downloadScope=admin';
   var a=document.createElement('a'); a.href=url; a.download=meta.name||(r.city+'_报告.docx');
   document.body.appendChild(a); a.click();
   setTimeout(function(){a.remove();},300);

@@ -781,7 +781,12 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith('/api/') or path == '/rag-log':
             try:
                 state = load_state(bool(_PG_AVAIL and DATABASE_URL), _db_get, SYNC_PATH)
-                self._principal = require_session(self.headers, state, admin_config=self._account_config())
+                if path == '/api/report-file':
+                    from backend.auth_routes import require_download_session
+                    self._principal = require_download_session(self.headers, state, self.path,
+                                                               admin_config=self._account_config())
+                else:
+                    self._principal = require_session(self.headers, state, admin_config=self._account_config())
                 if path in ('/api/sync-history', '/rag-log'):
                     require_admin(self._principal)
                 self._scoped_state = scoped_sync_view(state, self._principal)

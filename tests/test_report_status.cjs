@@ -41,7 +41,7 @@ test('independent Word completion stays distinct from confirmed RAG publication'
   assert.ok(!html.includes('已入库'));
   assert.ok(!html.includes('RAG已初始化'));
   assert.ok(html.includes('/api/report-file?requestId=report&amp;city='));
-  assert.ok(html.includes('&amp;kind=full" download='));
+  assert.ok(html.includes('&amp;kind=full&amp;downloadScope=admin" download='));
   assert.ok(html.includes("pushReportToRag('report',this)"));
   h.context.REPORT_REQUESTS[0].pushRequested = true;
   html = h.context.rrPanel();
