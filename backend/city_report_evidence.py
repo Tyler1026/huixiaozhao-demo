@@ -14,6 +14,13 @@ from report_service.full_contract import canonical_url, classify_source_type
 
 MAX_ZIP = 30_000_000
 MAX_EVIDENCE = 15_000_000
+# These labels are emitted for original bodies by the report service. This
+# allowlist is applied only to the checksum-verified, authorized city delivery;
+# search snippets and unknown retrieval labels remain ineligible for facts.
+ORIGINAL_RETRIEVALS = frozenset((
+    'exa_fulltext', 'fetched', 'openai_discovery_original',
+    'reviewed_public_original', 'official_original',
+))
 
 
 def _city_key(value):
@@ -39,7 +46,7 @@ def package_research(document, city, topic, request_id, *, mode='draft'):
                 continue
             text, url = row.get('excerpt'), row.get('url')
             if (not isinstance(text, str) or not 20 <= len(text) <= 120000
-                    or row.get('retrieval') not in ('exa_fulltext','fetched')):
+                    or row.get('retrieval') not in ORIGINAL_RETRIEVALS):
                 continue
             try:
                 validate_https_url(url)
