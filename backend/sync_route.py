@@ -6,6 +6,7 @@ from typing import Callable
 from .sync_merge import _apply_kb_item_tombs, _clue_tombstoned, _merge_invite_codes, _merge_kb_item_tombs, _merge_map, _merge_report_history
 from .city_workspaces import protect_city_sync
 from .enterprise_sync import apply_ops_enterprise_tombs, merge_ops_enterprise_tombs
+from .project_deletion import apply_project_tombs
 
 
 def _chat_selection(old, incoming, sessions):
@@ -353,6 +354,7 @@ def handle_sync(self, raw, deps):
                     if isinstance(existing.get(_sect), dict):
                         existing[_sect].pop(_dk, None)
         # 应用企业线索墓碑：从 PROJECTS[pk].clues 里永久移除已删企业
+        apply_project_tombs(existing, _tomb)
         if _ctomb:
             existing['DELETED_CLUES'] = sorted(_ctomb)
             _projs = existing.get('PROJECTS')
