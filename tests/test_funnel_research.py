@@ -46,20 +46,27 @@ class FunnelResearchTests(unittest.TestCase):
         self.assertEqual(result[1]['evidence'], full['evidence'])
         self.assertNotIn('name_variants', full)
 
-    def test_brands_do_not_merge_ambiguous_subsidiaries_or_shared_publishers(self):
+    def test_uncertain_brands_cannot_inflate_counts_or_merge_distinct_legal_entities(self):
         def row(name, url):
             return {'name': name, 'ranking_score': 70, 'evidence': [{'urls': [url]}]}
         for url in ['https://city.gov.cn/news', 'https://static.cninfo.com.cn/report',
                     'https://brand.example/products']:
             rows = [row('先导智能', url), row('无锡先导智能装备股份有限公司', url),
                     row('常州先导智能装备有限公司', url)]
-            self.assertEqual(len(ranked_unique_companies(rows)), 3)
+            result = ranked_unique_companies(rows)
+            self.assertEqual([r['name'] for r in result],
+                             ['常州先导智能装备有限公司', '无锡先导智能装备股份有限公司'])
+            self.assertTrue(all('name_variants' not in r for r in result))
         for url in ['https://city.gov.cn/news', 'https://static.cninfo.com.cn/report']:
-            self.assertEqual(len(ranked_unique_companies([
-                row('欣锐科技', url), row('深圳欣锐科技股份有限公司', url)])), 2)
-        self.assertEqual(len(ranked_unique_companies([
+            result = ranked_unique_companies([
+                row('欣锐科技', url), row('深圳欣锐科技股份有限公司', url)])
+            self.assertEqual([r['name'] for r in result], ['深圳欣锐科技股份有限公司'])
+            self.assertNotIn('name_variants', result[0])
+        result = ranked_unique_companies([
             row('欣锐科技', 'https://another.example/'),
-            row('深圳欣锐科技股份有限公司', 'https://shinry.example/')])), 2)
+            row('深圳欣锐科技股份有限公司', 'https://shinry.example/')])
+        self.assertEqual([r['name'] for r in result], ['深圳欣锐科技股份有限公司'])
+        self.assertNotIn('name_variants', result[0])
 
     def test_generated_count_ranks_and_signed_sources_exclude_duplicate_brands(self):
         rows = source_rows(45)
