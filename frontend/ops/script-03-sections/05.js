@@ -23,7 +23,7 @@ function rrReportFileLink(r,kind,label,primary){
   if(!r||r.status!=='done'||!r.files||!r.files.length||['full','short','research'].indexOf(kind)<0)return '';
   var meta=r.files.filter(function(m){return m.kind===kind;})[0];
   var name=meta&&meta.name||(r.city+(kind==='research'?'_完整研究附件.zip':kind==='short'?'_招商报告_精简版.docx':'_招商报告.docx'));
-  var href='/api/report-file?requestId='+encodeURIComponent(r.id)+'&city='+encodeURIComponent(r.city)+'&kind='+encodeURIComponent(kind);
+  var href='/api/report-file?requestId='+encodeURIComponent(r.id)+'&city='+encodeURIComponent(r.city)+'&kind='+encodeURIComponent(kind)+'&downloadScope=admin';
   return '<a class="ops-ui-report-download" href="'+rrHtml(href)+'" download="'+rrHtml(name)+'" style="display:inline-flex;align-items:center;flex-shrink:0;padding:6px 12px;border:1.5px solid '+(primary?'#c7d2fe':'#dce4ef')+';border-radius:8px;background:'+(primary?'#eef2ff':'#f8fafc')+';color:'+(primary?'#4338ca':'#334155')+';font-size:12px;text-decoration:none;white-space:nowrap">'+rrHtml(label)+'</a>';
 }
 function rrElapsed(ms){
