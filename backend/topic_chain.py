@@ -109,7 +109,7 @@ _TAXONOMIES = (
 
 _BAD_NAME = re.compile(r'[\x00-\x1f<>\[\]{}|。！？!?：:]|https?://', re.I)
 _GENERIC_NAMES = {'产业', '产业链', '上游', '中游', '下游', '企业', '公司', '集团', '材料', '关键部件', '零部件', '分系统', '部件', '装备', '设备', '仪器', '系统', '配套', '制造', '服务', '应用服务', '产品', '研发', '生产', '建设', '运营', '运行', '应用', '发展', '项目', '能力', '循环', '控制', '转化', 'AI', '聚变', '碱性', '高压气态', '液态', '有机液态', '测试', '气化', '运氢', '核心优势', '短板', '本地优势'}
-_SPLIT_NAME = re.compile(r'[、，,；;/／+]|以及|与|及|和')
+_SPLIT_NAME = re.compile(r'[、，,；;+]|(?<![A-Za-z0-9])[/／]|[/／](?![A-Za-z0-9])|以及|与|及|和')
 _NEGATED = re.compile(r'并非|不是|不具备|不属于|不生产|不制造|不开展|未开展|未生产|未制造|未从事|未建成|未投产|未形成|尚未|没有|不再|已撤回|已取消|否认|无(?:法|相关|此类|该类|实际)|未披露|未明确')
 _PLANNED = re.compile(r'到20\d{2}年|拟|计划|规划|预计|预期|目标|力争|将(?:于|在|要|建设|形成|布局|打造|研制|研发|生产|制造|提供|开展|投入|实现|建成|投产|成为|完成|开工|进一步|持续|重点|加快|支持|推动)|未来|加快|推动|推进|培育|布局|建设|构建|探索|拓展|发展|打造|提升|完善|支持|吸引|鼓励|攻关')
 _UNVERIFIED = re.compile(r'待核|未核|尚需|有望|可能|建议|推测|据称|线索|尚不明确')
@@ -354,11 +354,19 @@ def _literal_names(value, refs, topic):
         return part
     def valid(part):
         core = re.sub(r'[（(][^）)]*[）)]$', '', part).strip()
+        # DC/DC and AC/DC are complete technical names, not enumerations.
+        # A selected half adjacent to a slash is not an independent noun.
+        complete = any(any((match.start() == 0 or row['quote'][match.start()-1] not in '/／'
+                            or not re.match(r'[A-Za-z0-9]', part))
+                           and (match.end() == len(row['quote']) or row['quote'][match.end()] not in '/／'
+                                or not re.search(r'[A-Za-z0-9]$', part))
+                           for match in re.finditer(re.escape(part), row['quote']))
+                       and _topic_supports(part, row['quote'], topic) for row in refs) if part else False
         if (not part or len(part) > 60 or (len(part) < 2 and part != '氚')
                 or core in _GENERIC_NAMES or _BAD_NAME.search(part) or _METRIC_NAME.search(core) or '等' in part
                 or re.search(r'(?:公司|集团|委员会|管理局|政府|管委会|研究院|大学)$', part)
                 or re.search(r'本地|优势|短板|不存在|没有|未|拟|计划|将于|力争|保证|全国第|^\d|^已(?:经|建成|投产)', part)
-                or not any(part in r['quote'] and _topic_supports(part, r['quote'], topic) for r in refs)):
+                or not complete):
             return False
         if re.search(r'(?:辅助|关键|相关|高端|高性能|高可靠|气态|液态)$', core) and classify_node(part, topic)['lane'] == '待归类':
             return False

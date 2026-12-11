@@ -282,6 +282,20 @@ class SourceSemanticsTests(unittest.TestCase):
         bad = ['碱性', '高压气态', '液态', '有机液态', '装备', '固体氧化物等多路径电解水制氢技术', '加氢等关键设备']
         self.assertEqual(nodes(normalize_chain_plan(plan(bundle, bad), bundle, {'city':'闵行区','topic':topic})), [])
 
+    def test_slashes_inside_technical_names_do_not_create_fragment_nodes(self):
+        topic = '新能源汽车高端零部件'
+        context = {'city': '闵行区', 'topic': topic}
+        for slash in ('/', '／'):
+            with self.subTest(slash=slash):
+                name = '车载 DC' + slash + 'DC 变换器'
+                bundle = research([f'新能源汽车零部件企业研发{name}，相关产品正在验证阶段。'], topic=topic)
+                output = normalize_chain_plan(plan(bundle, [name, '车载 DC', 'DC 变换器']), bundle, context)
+                self.assertEqual([node['name'] for node in nodes(output)], [name])
+                self.assertEqual(nodes(output)[0]['sources'][0]['quote'], bundle['evidence'][0]['quote'])
+        bundle = research(['新能源汽车零部件企业生产车载电源/驱动电机，相关项目按计划分阶段建设。'], topic=topic)
+        output = normalize_chain_plan(plan(bundle, ['车载电源/驱动电机']), bundle, context)
+        self.assertEqual({node['name'] for node in nodes(output)}, {'车载电源', '驱动电机'})
+
     def test_fusion_materials_are_upstream_and_shared_technical_scope_keeps_full_name(self):
         topic = '聚变能源前沿赛道培育招商'
         quote = '聚变研究包括聚变堆结构材料、聚变堆材料供应、燃料生产与循环、聚变堆主机与运行等领域。相关技术仍需进一步研究。'
