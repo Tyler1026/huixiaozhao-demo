@@ -112,6 +112,19 @@ class CityProfileTests(unittest.TestCase):
   self.assertEqual(out['preference']['scale']['source'],'unknown')
   self.assertTrue(out['policyDirections'])
 
+ def test_custom_text_already_in_answers_is_not_appended_twice_to_profile(self):
+  ctx=copy.deepcopy(CTX);note='重点关注高端制造业，单个项目固定资产投资不低于1亿元。未披露金额的单列待核实。'
+  ctx['onboarding']={'industry':['先进制造/装备',note,' '+note+' '],
+                     'invest':['1亿元以上重大项目','企业营收1亿元，项目投资待核'],
+                     '__custom':{'industry':note,'invest':'1亿元以上重大项目'}}
+  before=copy.deepcopy(ctx)
+  out=ground_city_profile({},catalog('苏州市公开材料披露制造业基础，项目具体承接条件仍待核实。'),ctx)
+  self.assertEqual(out['preference']['industry']['items'],['先进制造/装备',note])
+  self.assertEqual(out['preference']['invest']['items'],['1亿元以上重大项目','企业营收1亿元，项目投资待核'])
+  self.assertEqual(out['preference']['industry']['source'],'stated')
+  self.assertEqual(out['preference']['park']['items'],[])
+  self.assertEqual(ctx,before)
+
 
  def test_authenticated_archive_scope_excludes_other_city_and_preserves_quotes(self):
   from unittest.mock import patch
