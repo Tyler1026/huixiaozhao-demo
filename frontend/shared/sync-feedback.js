@@ -26,11 +26,17 @@ async function workspaceSyncSend(record){
     try{
       var response=await fetch('/api/sync',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:record.body,signal:controller?controller.signal:undefined});
       var result=await response.json();
-      if(!response.ok||!result||result.ok!==true||result.rejected)throw new Error(result&&result.message||'保存未完成');
+      if(!response.ok||!result||result.ok!==true||result.rejected){
+        var reason=result&&typeof result.message==='string'?result.message.slice(0,160):result&&result.rejected?'数据版本已变化，请刷新后重试':'服务未确认保存，请重试';
+        var failure=new Error(reason);failure.saveReason=reason;failure.status=response.status;throw failure;
+      }
       if(workspaceSyncCurrent(record)&&WORKSPACE_SYNC.pending===record){WORKSPACE_SYNC.pending=null;workspaceSyncNotice('',false);}
       return true;
     }catch(error){
-      if(workspaceSyncCurrent(record)&&WORKSPACE_SYNC.pending===record)workspaceSyncNotice('尚未保存到云端，请重试；刷新可能丢失本次更改。',true);
+      if(workspaceSyncCurrent(record)&&WORKSPACE_SYNC.pending===record){
+        var detail=error&&error.name==='AbortError'?'同步请求超时，请检查网络后重试。':error&&error.saveReason?error.saveReason+(error.status?'（HTTP '+error.status+'）':''):'网络连接或服务响应异常，请重试。';
+        workspaceSyncNotice('尚未保存到云端；刷新可能丢失本次更改。'+detail,true);
+      }
       return false;
     }finally{if(timer!==null)clearTimeout(timer);record.request=null;}
   })();

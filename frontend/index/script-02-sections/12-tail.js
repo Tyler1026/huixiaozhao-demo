@@ -418,9 +418,10 @@ function doDeleteProject(k){
   if(typeof PENDING_CONFIRMS!=='undefined') delete PENDING_CONFIRMS[k];
   if(typeof UPLOADS!=='undefined') delete UPLOADS[k];
   if(typeof KB_FILE_CHUNKS!=='undefined') delete KB_FILE_CHUNKS[k];
+  if(typeof DOCK_LOGS!=='undefined') delete DOCK_LOGS[k];
   // 同步清理管理端需求池里对应记录(避免删了方向管理端还挂着需求)
   if(typeof DEMANDS!=='undefined' && Array.isArray(DEMANDS)){
-    window.DEMANDS=DEMANDS.filter(function(d){return d.id!==k;});
+    window.DEMANDS=DEMANDS.filter(function(d){return d.id!==k&&d.projKey!==k;});
   }
   if(window.__projOpen===k) window.__projOpen=null;
   // 若删的是当前项目，只在【同城】项目间回退，绝不跨城(否则会跳出其他城市报告)；

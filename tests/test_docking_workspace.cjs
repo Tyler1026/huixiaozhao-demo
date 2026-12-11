@@ -102,6 +102,16 @@ test('workspace shows only submitted demand children with receipts in the active
   assert.equal(calls.writes + calls.fetches, 0);
 });
 
+test('withdrawal is available only for submitted children in the current workspace and preserves main workspace protection',()=>{
+  const {c,businessState}=boot();const before=businessState();
+  c.isMainProject=key=>key==='parent'||key==='filters';
+  assert.match(c.dockingDetailHtml('media'),/撤回需求/);
+  assert.match(c.dockingDemandRemovalHtml('media',c.PROJECTS.media),/confirmDeleteProject\(&quot;media&quot;\)/);
+  for(const key of ['parent','filters','outside','pending','failed','noReceipt'])
+    assert.equal(c.dockingDemandRemovalHtml(key,c.PROJECTS[key]),'',key);
+  assert.equal(businessState(),before);
+});
+
 test('two concrete demands from the same report remain independently selectable', () => {
   const {c, nodes} = boot();
   nodes.dockingListResults = node();
