@@ -231,7 +231,7 @@ function opsWorkspaceMembers(key){
 }
 function opsMonthlyInfo(city){
   var workspace=opsCityWorkspace(city);if(!workspace)return {label:'未设置月度更新',next:'—',tone:'is-muted'};
-  var monthly=(typeof REPORT_REQUESTS!=='undefined'?REPORT_REQUESTS:[]).filter(function(r){return r&&r.city===city&&r.projectKey===workspace.projectKey&&r.autoPublish===true&&/^\d{4}-\d{2}$/.test(r.scheduledMonth||'');}).sort(function(a,b){return String(b.scheduledMonth).localeCompare(String(a.scheduledMonth))||(b.ts||0)-(a.ts||0);})[0];
+  var monthly=(typeof REPORT_REQUESTS!=='undefined'?REPORT_REQUESTS:[]).filter(function(r){return r&&!r.archived&&r.city===city&&r.projectKey===workspace.projectKey&&r.autoPublish===true&&/^\d{4}-\d{2}$/.test(r.scheduledMonth||'');}).sort(function(a,b){return String(b.scheduledMonth).localeCompare(String(a.scheduledMonth))||(b.ts||0)-(a.ts||0);})[0];
   var label=workspace.monthlyEnabled?'已启用，等待首轮更新':'已停用',tone='is-muted';
   if(monthly){
     label=monthly.scheduledMonth+' · '+(monthly.publicationSkipped==='newer-report-already-published'?'已有更新版本':monthly.status==='done'?(monthly.pushed?'已更新':'待发布'):({pending:'排队中',running:'生成中',pause_requested:'正在暂停',paused:'需处理',failed:'需处理',blocked:'需处理',cancelled:'已取消'}[monthly.status]||'待处理'));
@@ -1504,7 +1504,7 @@ function opsCityProfile(){
   return '<div class="ops-ui-page">'+head+srcBar+body+'</div>';
 }
 
-function opsReportRows(){return (REPORT_REQUESTS||[]).concat(typeof _rrOutboxRows==='function'?_rrOutboxRows():[]);}
+function opsReportRows(){return (REPORT_REQUESTS||[]).concat(typeof _rrOutboxRows==='function'?_rrOutboxRows():[]).filter(function(r){return r.archived!==true;});}
 function opsReportLabel(row){if(row.submissionBlocked||['failed','cancelled','blocked','paused'].indexOf(row.status)>=0)return '需处理';return {done:'已完成',pending:'排队中',running:'运行中',pause_requested:'正在暂停'}[row.status]||'待处理';}
 function opsBrandOverviewHero(){
   return '<section class="ops-brand-hero" aria-label="城市招商协同"><div class="ops-brand-hero-copy"><span class="ops-brand-kicker">城市有底稿 · 招商有方向</span><h2>把城市、资源与项目，<br>连接起来。</h2><p>围绕城市研究、资料管理与项目跟进，<br>让每一项招商工作都有清楚的下一步。</p></div><div class="ops-brand-hero-art"><img src="'+opsBrandImage('city')+'" alt="城市与园区建筑概念图"><span>城市招商 · 协同工作</span></div></section>';

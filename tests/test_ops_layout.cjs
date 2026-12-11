@@ -65,6 +65,27 @@ function seedInvites(h) {
   };
 }
 
+test('archived reports stay out of overview and monthly attention while remaining recoverable', async () => {
+  const h = await boot(); h.admin();
+  h.ctx.CITY_WORKSPACES={'苏州':{projectKey:'suzhou-primary',monthlyEnabled:false}};
+  h.ctx.REPORT_REQUESTS=[
+    {id:'rr-kept-complete',city:'苏州',province:'江苏',status:'done',ts:1,pushed:true},
+    {id:'rr-archived-cancel',city:'湖州市',province:'浙江省',status:'cancelled',ts:3,engine:'full-v1',archived:true},
+    {id:'rr-archived-monthly',city:'苏州',province:'江苏',status:'draft_ready',ts:4,engine:'full-v1',archived:true,
+      projectKey:'suzhou-primary',autoPublish:true,scheduledMonth:'2026-12'},
+  ];
+  const html=h.ctx.opsOverview();
+  assert.match(html,/rr-kept-complete/);
+  assert.doesNotMatch(html,/rr-archived-cancel|rr-archived-monthly/);
+  assert.equal(h.ctx.opsReportRows().length,1);
+  assert.doesNotMatch(h.ctx.opsMonthlyInfo('苏州').label,/2026-12|待处理/);
+  h.ctx._rrShowArchived=true;
+  assert.match(h.ctx.rrPanel(),/rr-archived-monthly/);
+  assert.match(h.ctx.rrPanel(),/恢复任务/);
+  h.ctx.REPORT_REQUESTS[2].archived=false;
+  assert.match(h.ctx.opsMonthlyInfo('苏州').label,/2026-12/);
+});
+
 test('admin navigation groups eight destinations and separates invitations from contacts', async () => {
   const h = await boot(); h.admin();
   assert.deepEqual(Array.from(h.ctx.OPS_NAV, group => group.label), ['工作台', '业务管理', '客户管理', '资源管理']);
