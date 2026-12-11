@@ -165,7 +165,7 @@ test('report filters preserve matching task actions and account for blocked outb
   h.ctx._rrOutbox = {'report-blocked': {blocked: true, request: {id: 'report-blocked', city: '待确认城', status: 'pending', ts: 400}}};
   let html = h.ctx.rrPanel({status: 'done'});
   assert.match(html, /另一城/); assert.doesNotMatch(html, /测试城|待确认城/);
-  assert.match(html, /downloadReqFile/); assert.match(html, /pushReportToRag/);
+  assert.match(html, /href="\/api\/report-file\?requestId=report-done/); assert.match(html, /pushReportToRag/);
   html = h.ctx.rrPanel({query: 'report-running', status: 'active'});
   assert.match(html, /测试城/); assert.match(html, /cancelReportRequest/); assert.doesNotMatch(html, /另一城|待确认城/);
   assert.doesNotMatch(h.ctx.rrPanel({status: 'active'}), /待确认城/, 'blocked outbox belongs to attention, not active work');
@@ -181,11 +181,14 @@ test('report values and request identifiers cannot inject markup or inline JavaS
   const html = h.ctx.rrPanel({});
   assert.doesNotMatch(html, /<img|<operator>|<省>/);
   const values = [];
-  h.ctx.downloadReqFile = (...args) => values.push(args);
   h.ctx.pushReportToRag = (...args) => values.push(args);
-  for (const handler of handlers(html).filter(value => /^(downloadReqFile|pushReportToRag)\(/.test(value))) vm.runInContext(handler, h.ctx);
-  assert.equal(values.length, 4);
-  assert.deepEqual(values.filter(args=>typeof args[1]==='string').map(args=>args[1]).sort(), ['full','research','short']);
+  for (const handler of handlers(html).filter(value => /^pushReportToRag\(/.test(value))) vm.runInContext(handler, h.ctx);
+  assert.equal(values.length, 1);
+  const links = [...html.matchAll(/<a class="ops-ui-report-download" href="([^"]+)" download="([^"]*)"/g)];
+  assert.equal(links.length, 3);
+  const urls = links.map(link => new URL(link[1].replace(/&amp;/g,'&').replace(/&#39;/g,"'"), 'https://example.test'));
+  assert.deepEqual(urls.map(url=>url.searchParams.get('kind')).sort(), ['full','research','short']);
+  assert.ok(urls.every(url=>url.pathname==='/api/report-file' && url.searchParams.get('requestId')===hostileId));
   assert.ok(values.every(args => args[0] === hostileId)); assert.equal(h.ctx.injected, undefined);
 });
 

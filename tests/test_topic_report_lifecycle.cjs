@@ -422,7 +422,7 @@ test('admin graph and report selection use exact current evidence without legacy
 test('admin task and report views expose research attachments at the bound download route',()=>{
  const task=fs.readFileSync(path.join(root,'frontend/ops/script-03-sections/05.js'),'utf8');
  const view=fs.readFileSync(path.join(root,'frontend/ops/script-03-sections/00.js'),'utf8');
- assert.match(task,/downloadReqFile.*research/);assert.match(view,/downloadOrigReport.*research/);
+ assert.match(task,/rrReportFileLink.*research/);assert.match(view,/downloadOrigReport.*research/);
  assert.match(declaration('downloadReqFile',view),/\/api\/report-file\?requestId=/);
 });
 
