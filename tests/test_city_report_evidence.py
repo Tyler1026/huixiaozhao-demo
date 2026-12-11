@@ -39,6 +39,81 @@ def fixture():
 
 
 class CityReportEvidenceTests(unittest.TestCase):
+    def test_current_and_legacy_original_labels_feed_draft_and_chain_without_changing_quotes(self):
+        labels = ('exa_fulltext', 'fetched', 'openai_discovery_original',
+                  'reviewed_public_original', 'official_original')
+        for retrieval in labels:
+            for mode in ('draft', 'chain'):
+                with self.subTest(retrieval=retrieval, mode=mode):
+                    data = document('湖州市')
+                    rows = data['stages']['06_supply_chain_gaps.md']['evidence']
+                    for row in rows:
+                        row.update(retrieval=retrieval,
+                            excerpt=row['excerpt'].replace('随州市', '湖州市'))
+                    findings = package_research(data, '湖州市', '专用车供应链数据平台补链', 'r1', mode=mode)
+                    self.assertTrue(findings['evidence'])
+                    self.assertTrue(evidence_catalog(findings))
+                    for evidence in findings['evidence']:
+                        original = findings['sources'][evidence['source_id']]
+                        self.assertIn(evidence['quote'], original['fulltext'])
+                        self.assertTrue(original['city_package_original'])
+                        self.assertTrue(original['archived'])
+                        self.assertEqual(original['requestId'], 'r1')
+                        self.assertEqual(original['city'], '湖州市')
+                        self.assertEqual(original['fulltext_sha256'], hashlib.sha256(original['fulltext'].encode()).hexdigest())
+
+    def test_new_original_labels_still_reject_snippets_unknown_labels_and_unsafe_urls(self):
+        for retrieval in ('snippet', 'brave_snippet', 'openai_discovery_snippet', 'unknown', None):
+            with self.subTest(retrieval=retrieval):
+                data = document()
+                for row in data['stages']['06_supply_chain_gaps.md']['evidence']:
+                    row['retrieval'] = retrieval
+                with self.assertRaises(TopicReportError):
+                    package_research(data, '随州', '专用车供应链数据平台补链', 'r1')
+        data = document()
+        for row in data['stages']['06_supply_chain_gaps.md']['evidence']:
+            row.update(retrieval='openai_discovery_original', url='http://127.0.0.1/private')
+        with self.assertRaises(TopicReportError):
+            package_research(data, '随州', '专用车供应链数据平台补链', 'r1')
+
+    def test_checksummed_published_openai_delivery_supports_report_and_graph_routes(self):
+        context, state = fixture()
+        data = document()
+        for row in data['stages']['06_supply_chain_gaps.md']['evidence']:
+            row['retrieval'] = 'openai_discovery_original'
+        payload = io.BytesIO()
+        with zipfile.ZipFile(payload, 'w') as archive:
+            archive.writestr('evidence.json', json.dumps(data, ensure_ascii=False))
+        raw = payload.getvalue()
+        delivery = state['PROJECTS']['p']['reportFiles'][0]
+        delivery.update(b64=base64.b64encode(raw).decode(), sha256=hashlib.sha256(raw).hexdigest())
+        topic = context['topic']
+        state['PROJECTS']['p'].update(topic=topic, workspaceId='p')
+        handler = Handler(state); audits = []
+        def complete(system, prompt, tokens):
+            request = json.loads(prompt)
+            return dict(basis=[request['evidence'][0]['id']], chain=[], priorities=[], companies=[], questions=[])
+        with patch('backend.topic_report_route.require_session', return_value={'user':'local-test'}), \
+             patch('backend.topic_report_route.scoped_sync_view', side_effect=lambda s,p:s):
+            serve_topic_report(handler, dict(context, mode='draft', stream=True), read_state=lambda:state,
+                               complete=complete, audit=audits.append, package_loader=load_city_package)
+        self.assertEqual(audits[-1]['outcome'], 'completed')
+        self.assertIn('[DONE]', handler.wfile.getvalue().decode())
+        from test_topic_chain_route import Handler as ChainHandler
+        state['REPORTSTATE'] = {'p': {'topic':topic, 'aiReportByTopic':{topic:'已生成的当前方向报告'}}}
+        graph_handler = ChainHandler(state); graph_audits = []
+        with patch('backend.topic_chain_route.require_session', return_value=graph_handler._principal):
+            serve_topic_chain(graph_handler, dict(context, purpose='chain_map', mode='chain', stream=True),
+                              complete=lambda *args:{}, audit=graph_audits.append,
+                              package_loader=load_city_package,
+                              research=lambda *a,**k:dict(context,status='unavailable',evidence=[],sources={}))
+        self.assertEqual(graph_audits[-1]['outcome'], 'completed')
+        self.assertEqual(graph_handler.writes, 1)
+        self.assertIn('[DONE]', graph_handler.wfile.getvalue().decode())
+        delivery['sha256'] = '0' * 64
+        with self.assertRaises(TopicReportError):
+            load_city_package(context, state)
+
     def test_online_supplement_preserves_city_originals_and_rejects_bad_evidence(self):
         context,state=fixture();base=load_city_package(context,state)
         data=document()
