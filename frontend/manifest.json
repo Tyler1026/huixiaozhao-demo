@@ -1,6 +1,6 @@
 {
   "index.html": {
-    "sha256": "52bfd3087b8d305128a5680f3863392d3db2922d0b623f155daae05966487425",
+    "sha256": "9d422ac4978ccbef58c94b11c317b4523d472df718fb5f18ee23c4e48d84d60e",
     "parts": [
       "frontend/index/markup-01.html",
       "frontend/index/style-01.css",
@@ -67,7 +67,7 @@
     ]
   },
   "ops.html": {
-    "sha256": "013f6537785f7246994480a672367b1c3b24b3d2a7b7e5058c1bde33dcf245b3",
+    "sha256": "7e0a4d02a1c3ef7bd0cb91a7132906140c7d493412d56d3610d16aefa490494c",
     "parts": [
       "frontend/ops/markup-01.html",
       "frontend/ops/style-01.css",
