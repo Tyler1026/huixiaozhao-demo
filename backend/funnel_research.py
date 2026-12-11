@@ -9,6 +9,7 @@ import re
 import secrets
 import time
 from concurrent.futures import ThreadPoolExecutor, wait
+from urllib.parse import urlsplit
 
 from .evidence_grounding import evidence_catalog, ground_funnel, funnel_request_text, _key, canonical_priority_key
 
@@ -21,6 +22,56 @@ def company_key(name):
     # Do not discard province, district, subsidiary or branch identifiers.
     stem=re.sub(r'(?:股份有限公司|有限责任公司|有限公司|股份公司|公司)$','',name.strip())
     return _key(stem.removesuffix('集团'))
+
+
+def ranked_unique_companies(companies):
+    """Keep evidenced legal rows when a unique same-site brand repeats them.
+
+    Scores and product quotes stay with the original legal-name row. Shared
+    publishers and ambiguous group brands cannot establish company identity.
+    """
+    unique = {}
+    for row in sorted(companies, key=lambda c: (-c['ranking_score'], _key(c['name']))):
+        key = company_key(row['name'])
+        if key not in unique:
+            unique[key] = copy.deepcopy(row)
+        elif row['name'] != unique[key]['name']:
+            variants = unique[key].setdefault('name_variants', [])
+            if row['name'] not in variants:
+                variants.append(row['name'])
+    legal = re.compile(r'(?:股份有限公司|有限责任公司|有限公司|股份公司|公司)$')
+    publishers = {'cninfo.com.cn', 'eastmoney.com', 'sina.com.cn', 'sohu.com',
+                  '163.com', 'qq.com', 'qcc.com', 'tianyancha.com', 'baidu.com'}
+
+    def sites(row):
+        hosts = set()
+        for ref in row.get('evidence', []):
+            for url in ref.get('urls', []):
+                try:
+                    host = (urlsplit(url).hostname or '').lower().removeprefix('www.')
+                except (TypeError, ValueError):
+                    continue
+                if (host and not host.endswith(('.gov.cn', '.edu.cn', '.org.cn'))
+                        and not any(host == p or host.endswith('.' + p) for p in publishers)):
+                    hosts.add(host)
+        return hosts
+
+    full = [row for row in unique.values() if legal.search(row['name'])]
+    removed = set()
+    for key, row in unique.items():
+        alias = _key(row['name'])
+        if legal.search(row['name']) or len(alias) < 4:
+            continue
+        matches = [target for target in full if alias in company_key(target['name'])]
+        if len(matches) != 1 or not sites(row).intersection(sites(matches[0])):
+            continue
+        target = matches[0]
+        variants = target.setdefault('name_variants', [])
+        for name in [row['name']] + row.get('name_variants', []):
+            if name not in variants:
+                variants.append(name)
+        removed.add(key)
+    return [row for key, row in unique.items() if key not in removed]
 
 
 def _signing_key():
@@ -252,6 +303,7 @@ def build_funnel(context, complete, *, provider=None, package=None, retrieve=ret
 仅返回 JSON {"companies":[{"name":"原文中的完整企业名称","kind":"原文产品或服务短语","evidence_ids":["源id"],"product_quote":"含企业名及其产品或服务的完整原文片段","match_points":50,"specificity_points":20,"delivery_points":10,"reason":"逐家解释产品与当前具体需求的对应关系和仍需核对的条件","gaps":"需补核的技术条件"}]}。
 每家 name 和 product_quote 必须同时出现在至少一个引用原句中。不得把新闻发布单位当成生产企业，不得把材料未披露的能力写成已有能力。
 只选择与具体产品/服务有直接或明确相邻业务关联的候选，不因同属大产业或同城入选。可召回全国企业，不局限需求城市。不要只给两三家，尽量完整提取本批所有符合条件企业，每批最多30家；不编造企业凑数量。
+投资金额须核对对应项目、指标口径及原始来源。总投资、注册资本、产值不能替代固定资产投资，也不代表拟在本市投资；金额或口径未知时必须在gaps说明待核，reason不得认定已达到该投资门槛。
 分数为AI研判，不是核实事实：产品对应 match_points 0-60（直接40-60、相邻20-39、无关0-19不入选）；原文产品技术具体性 specificity_points 0-25（具体产品和用途15-25，仅泛业务0-14）；可对接服务/产品交付模式 delivery_points 0-15（必须有原文依据，未知为0）。严禁给投资意向、企业实力评分，不推断愿意迁入当前城市。reason必须具体，不能复制通用套话。'''
     def analyze(batch):
         value = _object(complete(prompt, json.dumps({'city': context['city'], 'topic': context['topic'],
@@ -300,7 +352,7 @@ def build_funnel(context, complete, *, provider=None, package=None, retrieve=ret
                     errors.append('company_analysis_incomplete')
                 progress({'stage':'analysis','completed':len(futures)-len(pending),'total':len(futures),
                           'message':f'已分析 {len(futures)-len(pending)}/{len(futures)} 批，正在去重和排序'})
-            if len({company_key(c['name']) for c in companies})>=60:
+            if len(ranked_unique_companies(companies))>=60:
                 target_reached=True
                 break
         if pending and not target_reached:
@@ -309,16 +361,8 @@ def build_funnel(context, complete, *, provider=None, package=None, retrieve=ret
         for future in pending:
             future.cancel()
         executor.shutdown(wait=False, cancel_futures=True)
-    dedup = {}
-    for company in sorted(companies, key=lambda c: (-c['ranking_score'], _key(c['name']))):
-        key=company_key(company['name'])
-        if key not in dedup:
-            dedup[key]=company
-        elif company['name']!=dedup[key]['name']:
-            dedup[key].setdefault('name_variants',[])
-            if company['name'] not in dedup[key]['name_variants']:
-                dedup[key]['name_variants'].append(company['name'])
-    selected = list(dedup.values())[:TARGET]
+    dedup = ranked_unique_companies(companies)
+    selected = dedup[:TARGET]
     if not selected:
         raise ValueError('company_analysis_incomplete' if errors else 'company_candidates_insufficient')
     for rank, company in enumerate(selected, 1):
