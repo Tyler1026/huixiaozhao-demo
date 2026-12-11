@@ -45,6 +45,18 @@ test('candidate resource counts stay isolated between two suggestions from the s
  const c=boot();c.OPS_ENT=[{matches:[{projKey:'a',city:'闵行区',pushed:true}]}];c.OPS_UI.demands.query='色谱';let html=c.opsDemandResults();assert.doesNotMatch(html,/已推送待核资源[\s\S]{0,160}>1条/);
  c.OPS_UI.demands.query='滤器';html=c.opsDemandResults();assert.match(html,/已推送待核资源[\s\S]{0,160}>1条/);
 });
+
+test('ranked funnel shows a match reason once and keeps unresolved conditions visible',()=>{
+ const c=boot(),reason='精密加工能力对应当前汽车底盘零部件诉求',gaps='固定资产投资额和车规验证资质待核';
+ c.funnelEvidenceLinks=()=>'';
+ c.PROJECTS.a.funnel={evidence_contract:'saved-excerpts-v1',companies:[{name:'测试制造有限公司',fit:'AI匹配研判：'+reason,score_reason:reason,
+  verification_gaps:gaps,fit_score:80,ranking_status:'ai_inference'}]};
+ const html=c.opsDemandResults();
+ assert.equal(html.split(reason).length-1,1);
+ assert.match(html,new RegExp('待核：'+gaps));
+ c.PROJECTS.a.funnel.companies[0].signal='原文披露的项目计划，当前进度待核';
+ assert.match(c.opsDemandResults(),/原文披露的项目计划，当前进度待核/);
+});
 test('new user-entered titles and requirements are escaped in ops cards and summaries',()=>{
  const c=boot();c.PROJECTS.a.demandTitle='<img src=x onerror=alert(1)>';c.PROJECTS.a.demandSpec.description='<script>alert(2)</script>';const html=c.opsDemandResults();
  assert.doesNotMatch(html,/<img src=x|<script>alert/);assert.match(html,/&lt;img src=x/);assert.match(html,/&lt;script&gt;alert/);

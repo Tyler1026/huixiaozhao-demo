@@ -1752,7 +1752,8 @@ function opsDemandResults(){
             (c.fit?'<div style="font-size:11px;color:#4a5568;margin-top:3px;line-height:1.5">'+_authEscape(c.fit)+'</div>':'')+
             (c.signal
               ? '<div style="font-size:10.5px;color:#b45309;margin-top:3px;line-height:1.5"><span data-ops-icon="notification"></span> '+_authEscape(c.signal)+'</div>'
-              : '<div style="font-size:10.5px;color:#b45309;margin-top:3px;line-height:1.5"><span data-ops-icon="document"></span> '+_authEscape(c.score_reason||c.fit||'仅为材料企业，需逐家核对业务适配和投资意向')+'</div>')+
+              : c.score_reason&&String(c.fit||'').indexOf(c.score_reason)<0?'<div style="font-size:10.5px;color:#b45309;margin-top:3px;line-height:1.5"><span data-ops-icon="document"></span> '+_authEscape(c.score_reason)+'</div>':'')+
+            (c.verification_gaps?'<div style="font-size:10.5px;color:#b45309;margin-top:3px;line-height:1.5">待核：'+_authEscape(c.verification_gaps)+'</div>':'')+
             // 优质标注：有扩张需求 / 派系关联（无则不显示）
             (c.expansion?'<div style="font-size:10.5px;color:#166534;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:6px;padding:2px 7px;margin-top:4px;display:inline-block;line-height:1.5"><span data-ops-icon="progress"></span> 有扩张需求：'+_authEscape(c.expansion)+'</div>':'')+
             (c.faction?'<div style="font-size:10.5px;color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:6px;padding:2px 7px;margin-top:4px;margin-left:4px;display:inline-block;line-height:1.5"><span data-ops-icon="investment-docking"></span> 派系关联：'+_authEscape(c.faction)+'</div>':'')+
