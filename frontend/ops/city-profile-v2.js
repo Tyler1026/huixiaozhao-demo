@@ -68,7 +68,7 @@ function cpProfilePolicies(prof){
 function cpProfilePreferences(prof){
   var pref=prof.preference||{},dimensions=[['industry','优先产业'],['park','重点园区'],['scale','企业规模'],['invest','投资强度'],['capacity','承载条件']];
   return '<section class="cp-section"><div class="cp-section-head"><h2>实际招商偏好</h2><span>问卷陈述 · 不用政策反推</span></div><div class="cp-preference-grid">'+dimensions.map(function(pair){
-    var row=pref[pair[0]]||{},stated=row.source==='stated',items=Array.isArray(row.items)?row.items.filter(function(v){return typeof v==='string'&&v.trim();}):[];
+    var row=pref[pair[0]]||{},stated=row.source==='stated',items=Array.isArray(row.items)?row.items.filter(function(v){return typeof v==='string'&&v.trim();}).map(function(v){return v.trim();}).filter(function(v,i,all){return all.indexOf(v)===i;}):[];
     return '<div class="cp-preference"><h3>'+pair[1]+'</h3><span class="cp-status">'+(stated?'已填写':items.length?'资料推断 · 待核':'待填写')+'</span>'+
       (items.length?'<p>'+cpEsc(cpProfileExcerpt(items.join('、'),60))+'</p><details class="cp-details"><summary>完整内容与依据</summary><div class="cp-full-text">'+items.map(function(v){return '<p>'+cpEsc(v)+'</p>';}).join('')+'<p>'+cpEsc(row.basis||'')+'</p></div></details>':'')+'</div>';
   }).join('')+'</div></section>';

@@ -315,6 +315,9 @@ def ground_city_profile(obj,catalog,context):
   value=stated.get(dimension)
   items=[v for v in value if isinstance(v,str) and v.strip()] if isinstance(value,list) else [value] if isinstance(value,str) and value.strip() else []
   if isinstance(custom,dict) and isinstance(custom.get(dimension),str) and custom[dimension].strip():items.append(custom[dimension].strip())
+  # The questionnaire intentionally stores custom text in both the answer
+  # list and __custom. Project each distinct statement only once.
+  items=list(dict.fromkeys(item.strip() for item in items))
   result['preference'][dimension]=({'items':items,'source':'stated','confidence':'high','basis':'当前工作区已保存问卷及自定义补充，仅表示填写者陈述。'} if items else {'items':[],'source':'unknown','confidence':'low','basis':'尚未取得明确问卷或已确认访谈；政策和产业目标不能替代实际偏好。'})
  metrics,charts,conflicts=metric_data(catalog,context.get('city',''))
  result.update(metrics=metrics,charts=charts,metricConflicts=conflicts)

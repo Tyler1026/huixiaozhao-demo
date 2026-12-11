@@ -22,6 +22,24 @@ test('empty facets remain visible and public policy never becomes a stated prefe
  const html=c.cpProfilePolicies({profile_contract:'city-profile-v2',policyDirections:[{label:'政策',value:'支持研发，补贴条件待核'}]});
  assert.match(html,/不替代/);assert.match(html,/支持研发/);
 });
+
+test('cached questionnaire duplicates appear once inside expanded preference details without mutating the saved profile',()=>{
+ const c=boot(),note='重点关注高端制造业，单个项目固定资产投资不低于1亿元。金额未披露的单列待核实。',
+ prof={preference:{industry:{source:'stated',items:['先进制造/装备',note,' '+note+' ',note],basis:'当前工作区已保存问卷及自定义补充，仅表示填写者陈述。'}}};
+ const before=JSON.stringify(prof),html=c.cpProfilePreferences(prof),details=html.match(/<div class="cp-full-text">([\s\S]*?)<\/div>/)[1];
+ assert.equal(details.split(note).length-1,1);
+ assert.equal(details.split('先进制造/装备').length-1,1);
+ assert.match(details,/仅表示填写者陈述/);assert.match(html,/已填写/);
+ assert.equal(JSON.stringify(prof),before);
+});
+
+test('preference deduplication preserves different financial conditions and escapes full custom content',()=>{
+ const c=boot(),investment='单个项目投资1亿元以上',revenue='企业营收1亿元以上，项目投资待核',note='<img src=x onerror=bad()>金额须有原文',
+ html=c.cpProfilePreferences({preference:{invest:{source:'stated',items:[investment,investment,revenue,note,note]}}}),
+ details=html.match(/<div class="cp-full-text">([\s\S]*?)<\/div>/)[1];
+ assert.equal(details.split(investment).length-1,1);assert.equal(details.split(revenue).length-1,1);
+ assert.equal(details.split('&lt;img').length-1,1);assert.doesNotMatch(html,/<img/);
+});
 test('v2 charts only use server-bound numeric tuples, never regex-scan raw prose',()=>{
  const c=boot();c.PROJECTS.a.kb=[{known:[{text:'2025年外地生产总值9999亿元'}]}];
  let html=c.cpChartsSection({profile_contract:'city-profile-v2',summary:'地区生产总值9999亿元',charts:{},metrics:[]});
