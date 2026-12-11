@@ -40,7 +40,8 @@ test('independent Word completion stays distinct from confirmed RAG publication'
   assert.ok(html.includes('Word 已生成，待发布'));
   assert.ok(!html.includes('已入库'));
   assert.ok(!html.includes('RAG已初始化'));
-  assert.ok(html.includes("downloadReqFile('report','full')"));
+  assert.ok(html.includes('/api/report-file?requestId=report&amp;city='));
+  assert.ok(html.includes('&amp;kind=full" download='));
   assert.ok(html.includes("pushReportToRag('report',this)"));
   h.context.REPORT_REQUESTS[0].pushRequested = true;
   html = h.context.rrPanel();
@@ -57,7 +58,7 @@ test('unpublished historical Word remains downloadable and needs regeneration ev
     const h = harness({requests: [{id: 'historical', status: 'done', chunks: 7, pushRequested, files: [{kind: 'full'}]}]});
     const html = h.context.rrPanel();
     assert.ok(html.includes('历史 Word 可下载，需重新生成后发布'));
-    assert.ok(html.includes("downloadReqFile('historical','full')"));
+    assert.ok(html.includes('/api/report-file?requestId=historical&amp;city='));
     assert.ok(!html.includes('RAG已初始化'));
     assert.ok(!html.includes('已入库'));
     assert.ok(!html.includes('推送中'));

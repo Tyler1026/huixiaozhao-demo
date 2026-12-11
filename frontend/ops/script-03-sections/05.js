@@ -19,6 +19,13 @@ setInterval(function(){
 },1000);
 function rrHtml(value){return String(value==null?'':value).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');}
 function rrInlineString(value){return rrHtml(String(value==null?'':value).replace(/\\/g,'\\\\').replace(/'/g,"\\'").replace(/\r/g,'\\r').replace(/\n/g,'\\n').replace(/\u2028/g,'\\u2028').replace(/\u2029/g,'\\u2029'));}
+function rrReportFileLink(r,kind,label,primary){
+  if(!r||r.status!=='done'||!r.files||!r.files.length||['full','short','research'].indexOf(kind)<0)return '';
+  var meta=r.files.filter(function(m){return m.kind===kind;})[0];
+  var name=meta&&meta.name||(r.city+(kind==='research'?'_完整研究附件.zip':kind==='short'?'_招商报告_精简版.docx':'_招商报告.docx'));
+  var href='/api/report-file?requestId='+encodeURIComponent(r.id)+'&city='+encodeURIComponent(r.city)+'&kind='+encodeURIComponent(kind);
+  return '<a class="ops-ui-report-download" href="'+rrHtml(href)+'" download="'+rrHtml(name)+'" style="display:inline-flex;align-items:center;flex-shrink:0;padding:6px 12px;border:1.5px solid '+(primary?'#c7d2fe':'#dce4ef')+';border-radius:8px;background:'+(primary?'#eef2ff':'#f8fafc')+';color:'+(primary?'#4338ca':'#334155')+';font-size:12px;text-decoration:none;white-space:nowrap">'+rrHtml(label)+'</a>';
+}
 function rrElapsed(ms){
   var m=Math.floor(ms/60000);
   return m<1?'刚刚':m<60?m+' 分钟':Math.floor(m/60)+' 小时 '+(m%60)+' 分';
@@ -330,9 +337,9 @@ function rrPanel(options){
     }
     var dlBtn='';
     if(r.status==='done' && r.files && r.files.length){
-      dlBtn='<button onclick="downloadReqFile(\''+rrInlineString(r.id)+'\',\'full\')" style="flex-shrink:0;padding:6px 12px;background:#eef2ff;border:1.5px solid #c7d2fe;border-radius:8px;font-size:12px;color:#4338ca;cursor:pointer;font-weight:600;white-space:nowrap"><span data-ops-icon="download" data-ops-icon-size="16"></span> 研判主报告（Word）</button>';
-      dlBtn+='<button onclick="downloadReqFile(\''+rrInlineString(r.id)+'\',\'short\')">快速简报（Word）</button>' +
-        '<button onclick="downloadReqFile(\''+rrInlineString(r.id)+'\',\'research\')">完整研究附件（ZIP）</button>';
+      dlBtn=rrReportFileLink(r,'full','研判主报告（Word）',true)+
+        rrReportFileLink(r,'short','快速简报（Word）',false)+
+        rrReportFileLink(r,'research','完整研究附件（ZIP）',false);
     }
     var pushCtrl='';
     if(r.status==='done'){
