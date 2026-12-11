@@ -25,7 +25,7 @@ def company_key(name):
 
 
 def ranked_unique_companies(companies):
-    """Keep evidenced legal rows when a unique same-site brand repeats them.
+    """Keep legal rows; withhold overlapping brands from entity counts.
 
     Scores and product quotes stay with the original legal-name row. Shared
     publishers and ambiguous group brands cannot establish company identity.
@@ -63,6 +63,12 @@ def ranked_unique_companies(companies):
         if legal.search(row['name']) or len(alias) < 4:
             continue
         matches = [target for target in full if alias in company_key(target['name'])]
+        if not matches:
+            continue
+        # An unresolved overlapping brand cannot count as another legal entity.
+        # Keep every distinct legal row; only record an alias on one of them
+        # when their own-site evidence and the unique name target agree.
+        removed.add(key)
         if len(matches) != 1 or not sites(row).intersection(sites(matches[0])):
             continue
         target = matches[0]
@@ -70,7 +76,6 @@ def ranked_unique_companies(companies):
         for name in [row['name']] + row.get('name_variants', []):
             if name not in variants:
                 variants.append(name)
-        removed.add(key)
     return [row for key, row in unique.items() if key not in removed]
 
 
