@@ -64,7 +64,9 @@ function harness(disk=new Map()){
   tail.slice(tail.indexOf('function kbChatPush('),tail.indexOf('// 更新最后一条 AI')),
   tail.slice(tail.indexOf('function kbLongTermButton('),tail.indexOf('// 招引方向派生')),
   tail.slice(tail.indexOf('var KB_API ='),tail.indexOf('/* ══ RAG ENGINE END')),
-  tail.slice(tail.indexOf('function kbRefreshTopicScope('),tail.indexOf('// 真实文件选择器'))].join('\n');
+  layout.slice(layout.indexOf('function memSwitchSession('),layout.indexOf('function memDeleteSession(')),
+  tail.slice(tail.indexOf('function kbMaterialFileLabel('),tail.indexOf('function kbDetailMeta(')),
+  tail.slice(tail.indexOf('function kbSwitchDraft('),tail.indexOf('// 真实文件选择器'))].join('\n');
  vm.runInContext(code+'\n'+fs.readFileSync(path.join(__dirname,'../frontend/index/material-verification.js'),'utf8'),c);c.renderKbSessionBar=()=>{};
  c.KB_CHAT={'workspace:a':{sessions:[{id:'s1',title:'已有会话',ts:1,messages:[]},{id:'s2',title:'会话二',ts:1,messages:[]}],activeId:'s1',selectedAt:1},'workspace:b':{sessions:[{id:'sb',messages:[]}],activeId:'sb',selectedAt:1}};
  return {c,nodes,api,sync,feeds,disk,clock,refreshes:()=>refreshes};
@@ -217,8 +219,54 @@ test('opening answer evidence always ensures visibility instead of toggling it o
 
 test('topic drafting preserves existing writing, closes the mobile panel and focuses composer',()=>{
  const h=harness(),c=h.c;h.nodes.composerTa.value='先分析融资约束';c.askAboutKb(0);
- assert.match(h.nodes.composerTa.value,/^先分析融资约束\n/);assert.match(h.nodes.composerTa.value,/政策/);
+ assert.equal(h.nodes.composerTa.value,'先分析融资约束');assert.equal(h.nodes.kbScopeLabel.textContent,'政策');
  assert.equal(c.panelsClosed,1);assert.equal(h.nodes.composerTa.focused,true);assert.equal(h.nodes.composerTa.selectionEnd,h.nodes.composerTa.value.length);assert.equal(h.api.length,0);
+});
+
+test('switch and reset replace only untouched examples, never append to an edited draft',()=>{
+ const {c,nodes,api}=harness(),input=nodes.composerTa;
+ c.PROJECTS.a.kb.push({t:'园区',known:[]});
+ c.askAboutKb(0);const first=input.value;assert.match(first,/政策/);
+ c.askAboutKb(1);assert.match(input.value,/园区/);assert.doesNotMatch(input.value,/政策|\n/);
+ c.askAboutKb(0);assert.equal(input.value,first);c.clearKbActiveTopic();assert.equal(input.value,'');
+ c.askAboutKb(1);const edited=input.value+'\n只分析本区。 ';input.value=edited;
+ c.askAboutKb(0);assert.equal(input.value,edited);assert.equal(c.kbScopeTitle(),'政策');
+ c.clearKbActiveTopic();assert.equal(input.value,edited);assert.equal(api.length,0);
+});
+
+test('memory resume closes the real modal, focuses the selected chat and isolates unsent writing',()=>{
+ const {c,nodes,api}=harness(),input=nodes.composerTa;
+ c.$=selector=>nodes[selector.slice(1)];vm.runInContext(read('05').split('var NAV=')[0],c);
+ nodes.modalLayer=c.document.body.appendChild(new Element());
+ c.KB_CHAT['workspace:a'].sessions[1].messages=[{role:'user',text:'上次的问题'}];
+ input.value='不应进入其他会话';c.memSwitchSession('s2');
+ assert.equal(nodes.modalLayer.parentNode,null);assert.match(nodes.kbConv.innerHTML,/上次的问题/);
+ assert.equal(input.focused,true);assert.equal(input.value,'');assert.equal(api.length,0);
+ c.askAboutKb(0);assert.match(input.value,/政策/);c.kbSwitchSession('s1');assert.equal(input.value,'不应进入其他会话');
+ c.kbSwitchSession('s2');assert.equal(input.value,'');c.askAboutKb(0);c.kbNewSession();assert.equal(input.value,'');
+ c.kbResetChatRequests();c.kbSwitchSession('s1');assert.equal(input.value,'');
+});
+
+test('empty file memory points to the visible upload action',()=>{
+ const {c}=harness();c.UPLOADS={};
+ vm.runInContext(layout.slice(layout.indexOf('function memEmpty('),layout.indexOf('function memChatView(')),c);
+ assert.match(c.memFileView(),/「上传材料」/);assert.doesNotMatch(c.memFileView(),/补充材料/);
+});
+
+test('answer sources retain exact file metadata, original excerpts and links on replay',async()=>{
+ const {c,nodes,feeds}=harness(),f=feed(),file='exports/04_policy_trends.md',text='核对政策条件。'.repeat(40)+'原文结束';
+ feeds.push(f);c.kbSubmitQuestion('政策依据');await flush();
+ f.push({type:'kb_sources',scope:{projectKey:'a'},sources:[
+  {cite:'政策',topic:'政策',sourceFile:file,text,urls:['https://example.com/policy']},
+  {cite:'unknown.md',topic:'城市规划',text:'没有链接'},
+  {cite:'01a_economy.md',topic:'上传材料',sourceKind:'uploaded_excerpt',text:'同名上传文件'},
+  {cite:'区政府公报',sourceFile:'<img src=x>.md',text:'核验原文'}
+ ]});f.push({choices:[{delta:{content:'回复'}}]});f.done();await flush();
+ const html=nodes.kbSourcesList.innerHTML;
+ assert.match(html,/<strong>\[1\] 政策与规划<\/strong>/);assert.ok(html.includes(file)&&html.includes(text));assert.match(html,/href="https:\/\/example.com\/policy"/);
+ assert.match(html,/<strong>\[2\] 城市规划<\/strong>/);assert.match(html,/unknown\.md/);assert.match(html,/未附原始链接/);
+ assert.doesNotMatch(html,/经济概况|<img /);assert.match(html,/01a_economy\.md/);assert.match(html,/区政府公报/);assert.match(html,/&lt;img src=x&gt;\.md/);
+ c.kbSwitchSession('s2');c.kbSwitchSession('s1');assert.equal(nodes.kbSourcesList.innerHTML,html);
 });
 
 test('selected topic uses the active class styled by the workspace and clears it',()=>{

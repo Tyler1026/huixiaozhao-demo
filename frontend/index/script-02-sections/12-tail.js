@@ -1018,7 +1018,7 @@ function kbComposer(){
     '<div class="kb-scope-bar"><span>提问范围</span><strong id="kbScopeLabel">'+_authEscape(scope||'全部知识')+'</strong>'+
     '<button type="button" onclick="clearKbActiveTopic()" title="切回全部知识">重置范围</button></div>'+
     '<div class="composer kb-composer"><label class="visually-hidden" for="composerTa">向城市智库提问</label>'+
-    '<textarea id="composerTa" rows="2" placeholder="输入问题，或继续追问上一条回答…" aria-describedby="kbInputHelp"></textarea>'+
+    '<textarea id="composerTa" rows="2" placeholder="输入问题，或继续追问上一条回答…" aria-describedby="kbInputHelp" oninput="this._kbExample=null"></textarea>'+
     '<button type="button" class="send-button" onclick="sendMsg()" aria-label="发送问题"'+(busy?' disabled':'')+'><i class="i">↑</i></button></div>'+
     '<div class="composer-helper" id="kbInputHelp"><span>Enter 发送 · Shift + Enter 换行</span><span>聊天不会自动成为长期材料；需复用的内容请点消息下方保存。</span></div></div>';
 }
@@ -3847,7 +3847,7 @@ async function memRemoveRevision(key,id){
 }
 function memFileView(){
   var _fk=(typeof cityKeys==='function')?cityKeys():[cur]; var ups=[]; _fk.forEach(function(pk){ (UPLOADS[pk]||[]).forEach(function(u){ if(!!u.size||!!u.ts){ var _u=Object.assign({},u); _u._pk=pk; ups.push(_u); } }); }); var p=P();
-  if(!ups.length) return memEmpty('还没有上传过材料。<br>在问答框点「\📎 补充材料」上传政府文件（PDF/Word/TXT），会真正解析入库。');
+  if(!ups.length) return memEmpty('还没有上传过材料。<br>点击城市智库顶部的「上传材料」，选择要上传的文件。');
   var list=ups.slice().reverse();
   return '<div style="margin-bottom:10px;text-align:right">'+
       '<button onclick="clearMemFile()" style="font-size:11px;color:#dc2626;background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:4px 10px;cursor:pointer">清空文件记忆</button>'+
@@ -3923,7 +3923,15 @@ function memChatView(){
     }).join('');
 }
 // 记忆库里点"进入续聊"→切到该会话并跳到对话页
-function memSwitchSession(id){ kbSwitchSession(id); go('knowledge'); }
+function memSwitchSession(id){
+  var st=kbSessionStore(cur);
+  if(!st||!st.sessions.some(function(s){return s.id===id;})){toast('该会话已不存在');renderMemBody();return;}
+  closeModal();
+  if(view!=='knowledge')go('knowledge');
+  kbSwitchSession(id);
+  kbClosePanels();
+  var ta=document.getElementById('composerTa');if(ta)ta.focus();
+}
 function memDeleteSession(id){
   if(!confirm('确定删除整个会话吗？该会话下的问答记录将不可恢复。')) return;
   kbDeleteSession(id); renderMemTabs(); renderMemBody(); toast('会话已移除，正在同步到云端');
@@ -4026,8 +4034,10 @@ function kbToggleTopBtn(){
 function kbDraftQuestion(question){
   var ta=document.getElementById('composerTa');
   if(!ta)return;
-  if(ta.value.trim()&&ta.value.trim()!==question.trim()) ta.value+='\n'+question;
-  else ta.value=question;
+  if(!ta.value.trim()||ta.value===ta._kbExample){
+    ta.value=question;
+    ta._kbExample=ta.value;
+  }
   kbClosePanels();ta.focus();ta.setSelectionRange(ta.value.length,ta.value.length);
 }
 function kbTogglePanel(name){

@@ -123,6 +123,67 @@ class ChatContextHttpTests(unittest.TestCase):
         self.assertEqual(events(empty_text)[0]['sources'], [])
         self.assertNotIn('issuer.example/private', empty_text)
 
+    def test_cross_section_chat_selects_relevant_evidence_before_cutoff(self):
+        state = self.h.state()
+        repeated = '本市电子材料产业基础与产业链、重点企业和园区承载条件、招商方向及选址分析'
+        state['PROJECTS']['a']['kb'] = [
+            {'t': '主导产业与产业链', 'known': [
+                {'id': 'i'+str(i), 'text': repeated+str(i), 'origin': 'report',
+                 'cite': '02_industry_direction.md'} for i in range(9)]},
+            {'t': '园区与承载条件', 'known': [
+                {'id': 'p0', 'text': '城市人口基数，园区周边服务业发展情况'},
+                {'id': 'p1', 'text': '甲园区厂房用地及供电尚需复核'}]},
+            {'t': '链主与存量企业', 'known': [
+                {'id': 'c0', 'text': '纺织集团是本市重点企业，招商方向及园区承载条件待核实'},
+                {'id': 'c1', 'text': '乙公司是外地电子材料供应商，未确认落地'}]},
+            {'t': '政策、规划与领导关注', 'known': [{'id': 'policy', 'text': '电子材料扶持通知'}]},
+        ]
+        self.h.replace(state)
+        question = '请分析电子材料产业基础、重点企业和园区承载条件，推荐招商方向及选址'
+        status, text = self.request(REPLY, 'chat', {'question': question, 'topic': '',
+                                               'chunks': [{'text': '伪造电子材料公司'}]})
+        self.assertEqual(status, 200)
+        rows = events(text)[0]['sources']
+        self.assertEqual([row['id'] for row in rows[:4]], ['i0', 'i1', 'i2', 'i3'])
+        self.assertCountEqual([row['id'] for row in rows[4:]], ['p1', 'c1'])
+        self.assertEqual(self.audits[-1]['upload_chunks'], 0)
+        self.assertEqual(len(self.audits[-1]['top_scores']), 6)
+        sent = json.loads(self.h.ns['DS_OPENER'].open.call_args.args[0].data)
+        prompt = sent['input'][-1]['content']
+        self.assertNotIn('伪造电子材料公司', prompt)
+        self.assertNotIn('纺织集团', prompt)
+        self.assertIn('按您设置的招商偏好', sent['instructions'])
+        for row in rows:
+            self.assertIn(row['text'], prompt)
+        # A dedicated tab must not leak adjacent topics, even when a stronger
+        # textual match exists there. Both names denote the same policy card.
+        for topic in ['政策、规划与国家战略', '政策、规划与领导关注']:
+            _, text = self.request(REPLY, 'chat', {'question': question, 'topic': topic})
+            self.assertEqual([r['id'] for r in events(text)[0]['sources']], ['policy'])
+        _, text = self.request(REPLY, 'chat', {'question': '纺织集团', 'topic': '园区与承载条件'})
+        self.assertEqual(events(text)[0]['sources'], [])
+
+    def test_cross_section_does_not_pad_with_unrelated_firms_or_population(self):
+        state = self.h.state()
+        state['PROJECTS']['a']['kb'] = [
+            {'t': '主导产业与产业链', 'known': [{'id': 'i', 'text': '光伏产业链产值'}]},
+            {'t': '园区与承载条件', 'known': [{'text': '区域常住人口数量'}]},
+            {'t': '链主与存量企业', 'known': [{'text': '服装企业的销售额'}]},
+        ]
+        self.h.replace(state)
+        _, text = self.request(REPLY, 'chat', {'topic': '', 'question': '光伏产业链有哪些企业和园区？'})
+        self.assertEqual([r['id'] for r in events(text)[0]['sources']], ['i'])
+
+    def test_general_park_distribution_keeps_firms_without_a_product_keyword(self):
+        state = self.h.state()
+        state['PROJECTS']['a']['kb'] = [
+            {'t': '园区与承载条件', 'known': [{'id': 'park', 'text': '北部园区入驻名单'}]},
+            {'t': '链主与存量企业', 'known': [{'id': 'firm', 'text': '重点企业甲公司位于北部'}]},
+        ]
+        self.h.replace(state)
+        _, text = self.request(REPLY, 'chat', {'topic': '', 'question': '重点企业分布在哪些园区？'})
+        self.assertCountEqual([r['id'] for r in events(text)[0]['sources']], ['park', 'firm'])
+
     def test_followup_history_is_sent_once_and_source_scope_never_comes_from_history(self):
         self.save_corpus([])
         question = '只复述我上轮的代号'

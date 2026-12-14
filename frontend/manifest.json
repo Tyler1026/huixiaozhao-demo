@@ -1,6 +1,6 @@
 {
   "index.html": {
-    "sha256": "9d422ac4978ccbef58c94b11c317b4523d472df718fb5f18ee23c4e48d84d60e",
+    "sha256": "878ca07965702d28e5a1d78078875a868fdd84e0e150d1a8f4cd5dc57994fb8c",
     "parts": [
       "frontend/index/markup-01.html",
       "frontend/index/style-01.css",
