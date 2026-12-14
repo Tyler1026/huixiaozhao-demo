@@ -300,6 +300,8 @@ test('duplicate index titles retain distinct original targets after sorting and 
  const h=harness([{t:'政策',known}]),before=JSON.stringify(known),html=h.render();
  const sections=[...html.matchAll(/<section id="([^"]+)"[^>]*data-kb-section="(\d+)"/g)].map(m=>[m[1],Number(m[2])]);
  assert.deepEqual(sections,[['kb-card-0-2',2],['kb-card-0-1',1]]);
+ assert.equal((html.match(/<span>相同标题 · 第二条人工补充正文。<\/span>/g)||[]).length,2);
+ assert.equal((html.match(/<span>相同标题 · 第一条正文具有独立条件。<\/span>/g)||[]).length,2);
  for(const index of [2,1]){
   const matches=[...html.matchAll(new RegExp('<button[^>]*data-target="kb-card-0-'+index+'"[^>]*onclick="kbJumpToDetail\\(0,'+index+'\\)"[^>]*>','g'))];
   assert.equal(matches.length,2,'desktop and mobile directory each point to the original record');

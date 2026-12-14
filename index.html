@@ -9589,7 +9589,7 @@ function kbComposer(){
     '<div class="kb-scope-bar"><span>提问范围</span><strong id="kbScopeLabel">'+_authEscape(scope||'全部知识')+'</strong>'+
     '<button type="button" onclick="clearKbActiveTopic()" title="切回全部知识">重置范围</button></div>'+
     '<div class="composer kb-composer"><label class="visually-hidden" for="composerTa">向城市智库提问</label>'+
-    '<textarea id="composerTa" rows="2" placeholder="输入问题，或继续追问上一条回答…" aria-describedby="kbInputHelp"></textarea>'+
+    '<textarea id="composerTa" rows="2" placeholder="输入问题，或继续追问上一条回答…" aria-describedby="kbInputHelp" oninput="this._kbExample=null"></textarea>'+
     '<button type="button" class="send-button" onclick="sendMsg()" aria-label="发送问题"'+(busy?' disabled':'')+'><i class="i">↑</i></button></div>'+
     '<div class="composer-helper" id="kbInputHelp"><span>Enter 发送 · Shift + Enter 换行</span><span>聊天不会自动成为长期材料；需复用的内容请点消息下方保存。</span></div></div>';
 }
@@ -12418,7 +12418,7 @@ async function memRemoveRevision(key,id){
 }
 function memFileView(){
   var _fk=(typeof cityKeys==='function')?cityKeys():[cur]; var ups=[]; _fk.forEach(function(pk){ (UPLOADS[pk]||[]).forEach(function(u){ if(!!u.size||!!u.ts){ var _u=Object.assign({},u); _u._pk=pk; ups.push(_u); } }); }); var p=P();
-  if(!ups.length) return memEmpty('还没有上传过材料。<br>在问答框点「\📎 补充材料」上传政府文件（PDF/Word/TXT），会真正解析入库。');
+  if(!ups.length) return memEmpty('还没有上传过材料。<br>点击城市智库顶部的「上传材料」，选择要上传的文件。');
   var list=ups.slice().reverse();
   return '<div style="margin-bottom:10px;text-align:right">'+
       '<button onclick="clearMemFile()" style="font-size:11px;color:#dc2626;background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:4px 10px;cursor:pointer">清空文件记忆</button>'+
@@ -12494,7 +12494,15 @@ function memChatView(){
     }).join('');
 }
 // 记忆库里点"进入续聊"→切到该会话并跳到对话页
-function memSwitchSession(id){ kbSwitchSession(id); go('knowledge'); }
+function memSwitchSession(id){
+  var st=kbSessionStore(cur);
+  if(!st||!st.sessions.some(function(s){return s.id===id;})){toast('该会话已不存在');renderMemBody();return;}
+  closeModal();
+  if(view!=='knowledge')go('knowledge');
+  kbSwitchSession(id);
+  kbClosePanels();
+  var ta=document.getElementById('composerTa');if(ta)ta.focus();
+}
 function memDeleteSession(id){
   if(!confirm('确定删除整个会话吗？该会话下的问答记录将不可恢复。')) return;
   kbDeleteSession(id); renderMemTabs(); renderMemBody(); toast('会话已移除，正在同步到云端');
@@ -12597,8 +12605,10 @@ function kbToggleTopBtn(){
 function kbDraftQuestion(question){
   var ta=document.getElementById('composerTa');
   if(!ta)return;
-  if(ta.value.trim()&&ta.value.trim()!==question.trim()) ta.value+='\n'+question;
-  else ta.value=question;
+  if(!ta.value.trim()||ta.value===ta._kbExample){
+    ta.value=question;
+    ta._kbExample=ta.value;
+  }
   kbClosePanels();ta.focus();ta.setSelectionRange(ta.value.length,ta.value.length);
 }
 function kbTogglePanel(name){
@@ -13983,6 +13993,7 @@ function kbApplySavedSelection(key,st){
   st.activeId=selected.activeId;st.selectedAt=selected.selectedAt;
 }
 function kbSelectSession(key,st,id){
+  if(key===kbChatKey(cur)&&st.activeId!==id)kbSwitchDraft(cur+'::'+id,cur+'::'+st.activeId);
   st.activeId=id;st.selectedAt=Math.max(Date.now(),kbSelectionStamp(st.selectedAt)+1);
   kbRememberSelection(key,st);persist();kbSyncSession(key,st,true);
 }
@@ -14008,6 +14019,8 @@ function kbRequestKey(ctx){return ctx.key+'::'+ctx.sessionId;}
 function kbIsRequestPending(){var ctx=kbRequestContext();return !!(ctx&&_kbRequests[kbRequestKey(ctx)]);}
 function kbResetChatRequests(){
   Object.keys(_kbRequests||{}).forEach(function(key){var req=_kbRequests[key];req.cancelled=true;if(req.controller)req.controller.abort();kbProgressClear(req);});
+  var ta=document.getElementById('composerTa');
+  if(ta&&ta._kbDraftKey){ta.value='';ta._kbDraftKey=ta._kbExample=ta._kbDrafts=null;}
   _kbRequests={};_kbTopicScopes={};if(typeof _kbSuggestCache!=='undefined')_kbSuggestCache={};
   window._verifyRequestContext=null;window._verifyInProgress=false;
 }
@@ -14123,13 +14136,23 @@ function kbSafeSources(sources){
   return (Array.isArray(sources)?sources:[]).filter(function(source){return source&&typeof source==='object';}).slice(0,20).map(function(source){
     var urls=[];(Array.isArray(source.urls)?source.urls:[]).forEach(function(raw){try{var u=new URL(String(raw));if(/^https?:$/.test(u.protocol)&&!u.username&&!u.password&&urls.indexOf(u.href)<0)urls.push(u.href);}catch(_){}});
     var result={id:String(source.id||''),cite:String(source.cite||''),topic:String(source.topic||''),text:String(source.text||''),urls:urls,traceable:urls.length>0};
+    if(typeof source.sourceFile==='string')result.sourceFile=source.sourceFile;
+    if(source.sourceKind==='uploaded_excerpt')result.sourceKind=source.sourceKind;
     if(source.correction&&typeof source.correction==='object'&&['active','needs_review'].indexOf(source.correction.status)>=0)result.correction={status:source.correction.status,sectionTitle:String(source.correction.sectionTitle||'').slice(0,500)};
     return result;
   });
 }
 function kbSourcesHtml(sources){
   if(!sources.length)return '<p class="kb-sources-empty">本次回答未返回可追溯材料，相关结论需要另行核实。</p>';
-  return sources.map(function(s,i){return '<article class="kb-source-card"><strong>['+(i+1)+'] '+kbEscape(s.cite||s.topic||'材料片段')+'</strong>'+
+  return sources.map(function(s,i){
+    var file=s.sourceFile||'',cite=s.cite||'',topic=s.topic||'';
+    var label=s.sourceKind==='uploaded_excerpt'?'':kbMaterialFileLabel(file)||kbMaterialFileLabel(cite);
+    var chinese=/[\u3400-\u9fff]/;
+    var named=cite!==topic&&cite!==file&&chinese.test(cite)&&!/^https?:\/\//i.test(cite);
+    var title=(named&&cite)||label||(chinese.test(file)&&file)||(chinese.test(topic)&&topic)||cite||file||topic||'材料片段';
+    var originals=[file,cite].filter(function(value,index,all){return value&&value!==title&&all.indexOf(value)===index;});
+    return '<article class="kb-source-card"><strong>['+(i+1)+'] '+kbEscape(title)+'</strong>'+
+    (originals.length?'<details><summary>查看原始标注</summary><p>'+originals.map(kbEscape).join('<br>')+'</p></details>':'')+
     (s.correction?'<p class="kb-detail-state">'+(s.correction.status==='needs_review'?'旧修订 · 待复核（原材料已更新）':'用户纠正 · 待核验')+'</p>':'')+'<p>'+kbEscape(s.text.slice(0,220))+'</p>'+(s.text.length>220?'<details><summary>查看完整片段</summary><p>'+kbEscape(s.text)+'</p></details>':'')+
     (s.urls.length?'<div class="kb-source-links">'+s.urls.map(function(u,n){return '<a href="'+kbEscape(u)+'" target="_blank" rel="noopener noreferrer">原始来源'+(s.urls.length>1?' '+(n+1):'')+'</a>';}).join(' ' )+'</div>':'<small>未附原始链接 · 待核来源</small>')+'</article>';}).join('');
 }
@@ -15631,13 +15654,18 @@ function kbDetailEditableHtml(value,kbIdx,itemIdx){
   });
   closeList();return out.join('');
 }
+function kbMaterialFileLabel(file){
+  if(!file||/^[a-z]+:\/\//i.test(file))return '';
+  var name=file.split(/[\\/]/).pop();
+  var labels={'01a_economy.md':'经济概况','01b_population.md':'人口与人才','01c_transport_land.md':'交通与空间','01d_life_support.md':'生活配套','02_industry_direction.md':'产业方向','03_competition.md':'区域竞争','04_policy_trends.md':'政策与规划','05a_target_enterprises_dir1.md':'方向一企业研究','05b_target_enterprises_dir2.md':'方向二企业研究','05c_target_enterprises_dir3.md':'方向三企业研究','06_supply_chain_gaps.md':'产业链研究','07_matching_score.md':'企业评分','07_enterprise_scores.md':'企业评分'};
+  return Object.prototype.hasOwnProperty.call(labels,name)?labels[name]:'';
+}
 function kbDetailMeta(value,index){
   var item=value&&typeof value==='object'?value:{},text=kbDetailSourceText(value),first=text.split(/\r?\n/).filter(function(line){return line.trim();})[0]||'';
-  var file=String(item.sourceFile||item.src||item.cite||''),name=file.split(/[\\/]/).pop();
-  var labels={'01a_economy.md':'经济概况','01b_population.md':'人口与人才','01c_transport_land.md':'交通与空间','01d_life_support.md':'生活配套','02_industry_direction.md':'产业方向','03_competition.md':'区域竞争','04_policy_trends.md':'政策与规划','05a_target_enterprises_dir1.md':'方向一企业研究','05b_target_enterprises_dir2.md':'方向二企业研究','05c_target_enterprises_dir3.md':'方向三企业研究','06_supply_chain_gaps.md':'产业链研究','07_matching_score.md':'企业评分','07_enterprise_scores.md':'企业评分'};
-  var source=labels[name]||file||(item.origin==='user'?'用户补充':'来源未标注');
+  var file=String(item.sourceFile||item.src||item.cite||''),label=kbMaterialFileLabel(file);
+  var source=label||file||(item.origin==='user'?'用户补充':'来源未标注');
   var heading=first.match(/^\s*#{1,4}\s+(.+)$/),quoted=first.match(/本子章节[“「"]([^”」"]{2,36})[”」"]/);
-  var title=heading?heading[1]:quoted?quoted[1]:labels[name]||String(item.title||'');
+  var title=heading?heading[1]:quoted?quoted[1]:label||String(item.title||'');
   if(!title){var clean=first.replace(/^\s*(?:\d+[.)、]\s*|[-•]\s+)/,'').replace(/\*\*/g,'');title=clean.length<=28?clean:'知识片段';}
   return {title:title||'知识片段',source:source,file:file,number:String(index+1).padStart(2,'0')};
 }
@@ -15743,13 +15771,23 @@ function kbDetail(i){
   var _displayPairs=_userPairs.concat(_warnGroups).concat(_picked);
   var _pickedRest=(_donePairs.length+_normalPairs.length)-_picked.length;
   var _moreCount=_pickedRest>0?_pickedRest:0;
-  var displayKnown=_displayPairs.map(function(p2){return p2.text;});
+  var titleCounts=Object.create(null);
+  var metadata=_displayPairs.map(function(pair,pos){
+    var meta=kbDetailMeta(_rawKnown[pair.origIdx],pos);
+    titleCounts[meta.title]=(titleCounts[meta.title]||0)+1;
+    return meta;
+  });
   var indexHtml=_displayPairs.map(function(pair,pos){
-    var meta=kbDetailMeta(_rawKnown[pair.origIdx],pos),target='kb-card-'+i+'-'+pair.origIdx;
-    return '<button class="kb-detail-index-link" data-target="'+target+'" onclick="kbJumpToDetail('+i+','+pair.origIdx+')" title="'+kbEscape(meta.title)+'"><span>'+meta.number+'</span><span>'+kbEscape(meta.title)+'</span></button>';
+    var meta=metadata[pos],target='kb-card-'+i+'-'+pair.origIdx,title=meta.title;
+    if(titleCounts[title]>1){
+      var line=kbDetailSourceText(_rawKnown[pair.origIdx]).split(/[\r\n]+/).find(function(s){return s.trim()&&s.trim().replace(/^#{1,4}\s+/,'')!==title;});
+      var excerpt=Array.from((line||'').trim());
+      title+=' · '+(excerpt.length?excerpt.slice(0,18).join('')+(excerpt.length>18?'…':''):'资料 '+meta.number);
+    }
+    return '<button class="kb-detail-index-link" data-target="'+target+'" onclick="kbJumpToDetail('+i+','+pair.origIdx+')" title="'+kbEscape(title)+'"><span>'+meta.number+'</span><span>'+kbEscape(title)+'</span></button>';
   }).join('');
   var knownHtml=_displayPairs.length?_displayPairs.map(function(pair,pos){
-    var raw=_rawKnown[pair.origIdx],meta=kbDetailMeta(raw,pos),warn=pair.text.indexOf('⚠️')>=0;
+    var raw=_rawKnown[pair.origIdx],meta=metadata[pos],warn=pair.text.indexOf('⚠️')>=0;
     var confirmed=KB_CONFIRMS[cur]&&KB_CONFIRMS[cur][i]&&KB_CONFIRMS[cur][i][pair.origIdx];
     var isUser=raw&&typeof raw==='object'&&raw.origin==='user';
     var edited=!!(raw&&raw._kbUserEdited),needsReview=raw&&raw._kbEditStatus==='needs_review';
@@ -15839,8 +15877,20 @@ function closeKbDetail(){
   return true;
 }
 
+// Unsent writing belongs only to this composer and session. Never save an untouched example.
+function kbSwitchDraft(key,previous){
+  var ta=document.getElementById('composerTa');if(!ta||view!=='knowledge')return;
+  var old=ta._kbDraftKey||previous;
+  if(old&&old!==key){
+    var drafts=ta._kbDrafts||(ta._kbDrafts=Object.create(null));
+    if(ta.value&&ta.value!==ta._kbExample)drafts[old]=ta.value;
+    ta.value=drafts[key]||'';delete drafts[key];ta._kbExample=null;
+  }
+  ta._kbDraftKey=key;
+}
 function kbRefreshTopicScope(){
   var topic=kbActiveTopic(),p=P();
+  kbSwitchDraft(kbScopeKey());
   document.querySelectorAll('.kb-topic-card[data-kb-topic],.topic-row').forEach(function(row,index){
     var value=row.getAttribute&&row.getAttribute('data-kb-topic');
     var active=!!topic&&(value===topic.t||String(index)===String((p.kb||[]).indexOf(topic))||value===String((p.kb||[]).indexOf(topic)));
@@ -15853,12 +15903,14 @@ function kbRefreshTopicScope(){
 }
 function setKbActiveTopic(idx,k){
   var key=kbScopeKey();if(key)_kbTopicScopes[key]=k.t;
-  if(typeof renderComposer==='function')renderComposer();kbRefreshTopicScope();
+  kbRefreshTopicScope();
 }
 function clearKbActiveTopic(){
   var key=kbScopeKey();if(key)delete _kbTopicScopes[key];
   var old=document.getElementById('kbTopicBadge');if(old)old.remove();
-  if(typeof renderComposer==='function')renderComposer();kbRefreshTopicScope();
+  kbRefreshTopicScope();
+  var ta=document.getElementById('composerTa');
+  if(ta&&ta._kbExample){if(ta.value===ta._kbExample)ta.value='';ta._kbExample=null;}
 }
 // Choosing a topic prepares an editable question; only Send calls the model.
 function askAboutKb(i){

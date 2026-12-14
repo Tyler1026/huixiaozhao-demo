@@ -121,8 +121,28 @@ def upload_materials(state, key):
     return out
 
 
-def saved_materials(state, project_key):
-    """Shared server-owned corpus for chat, profiles, funnels and reports."""
+def _published_excerpt(item, project, key, removed):
+    """Match the original website_queue._chunks record before projection."""
+    from .sync_merge import _kb_item_fp
+    if (not isinstance(item, dict) or item.get('origin') != 'report' or item.get('nature') != 'base'
+            or item.get('projectKey', key) != key
+            or item.get('sourceKind', 'saved_report_excerpt') != 'saved_report_excerpt'
+            or any(field in item for field in ('correction', 'relatedSource', '_kbEditId', '_kbUserEdited',
+                                                '_kbEditStatus', '_kbRevision', 'originalId', 'materialId',
+                                                'originalSha256', 'edited'))
+            or not isinstance(removed, dict) or (removed and _kb_item_fp(item) in removed)):
+        return False
+    version = project.get('baseReportVersion') or {}
+    report_id, filename = item.get('reportRequestId'), item.get('sourceFile')
+    return (isinstance(report_id, str) and bool(report_id.strip())
+            and isinstance(version, dict)
+            and report_id == project.get('reportRequestId', version.get('requestId'))
+            and version.get('requestId', report_id) == report_id
+            and isinstance(filename, str) and item.get('cite') == filename)
+
+
+def saved_materials(state, project_key, *, published_chunks=None):
+    """Read saved rows. Chat may collect references to eligible published rows."""
     from .kb_edits import effective_known, retained_corrections
     out = []
     for key in workspace_keys(state, project_key):
@@ -131,6 +151,8 @@ def saved_materials(state, project_key):
         original_ids = {row['originalId'] for row in uploads if row.get('originalId')}
         material_ids = {row['materialId'] for row in uploads if row.get('materialId')}
         tombs = state.get('UPLOAD_TOMBS') or {}
+        item_tombs = state.get('KB_ITEM_TOMBS') or {}
+        by_section = item_tombs.get(key, {}) if isinstance(item_tombs, dict) else None
         edit_ids = set()
 
         def canonical_duplicate(row):
@@ -144,6 +166,8 @@ def saved_materials(state, project_key):
         for index, section in enumerate(project.get('kb') or []):
             if not isinstance(section, dict):
                 continue
+            removed = (by_section.get(str(index), by_section.get(index, {}))
+                       if isinstance(by_section, dict) else None)
             for item in effective_known(state, key, index):
                 row = copy.deepcopy(item) if isinstance(item, dict) else {'text': item}
                 if row.get('deleted') or row.get('pending') or row.get('parseFailed'):
@@ -153,6 +177,10 @@ def saved_materials(state, project_key):
                 row.update(projectKey=key, topic=section.get('t', ''), status='unverified')
                 row.setdefault('cite', row.get('src') or row.get('sourceFile') or section.get('t', ''))
                 row['sourceKind'] = 'saved_report_excerpt' if row.get('origin') == 'report' else 'saved_note'
+                if published_chunks is not None and _published_excerpt(item, project, key, removed):
+                    # Keep object identity so neither client IDs nor identical
+                    # copies in an upload can claim a published reference.
+                    published_chunks.append(row)
                 if row.get('_kbEditId'):
                     edit_ids.add(row['_kbEditId'])
                 # Old imports attached notes to base rows. Materialize those
@@ -244,14 +272,20 @@ def chat_request_context(body, state):
     except AuthError:
         raise AuthError(403, 'workspace_forbidden', '无权访问该工作区') from None
     project = state['PROJECTS'][key]
-    rows = saved_materials(state, key)
+    published = []
+    rows = saved_materials(state, key, published_chunks=published)
     for row in rows:
         if not row.get('id'):
             signature = json.dumps(row, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
             row['id'] = 'material_' + hashlib.sha256(signature.encode()).hexdigest()[:24]
+    section_titles = [section['t'] for name in keys
+                      for section in state['PROJECTS'][name].get('kb') or []
+                      if isinstance(section, dict) and isinstance(section.get('t'), str)]
     return {'projectKey': key, 'workspaceId': keys[0], 'city': project.get('city', ''),
+            'section_titles': section_titles,
             'topic': body.get('topic') if isinstance(body.get('topic'), str) else '',
-            'chunks': rows, 'onboarding': copy.deepcopy(project.get('onboarding') or {})}
+            'chunks': rows, 'published_chunks': published,
+            'onboarding': copy.deepcopy(project.get('onboarding') or {})}
 
 
 def onboarding_request_context(body, state):
@@ -280,14 +314,70 @@ def onboarding_request_context(body, state):
     return context
 
 
-def chat_sources(chunks):
+# Skip URLs before looking for parenthesized citations. A URL path can
+# contain text that happens to look like an abbreviated label.
+_CITATION_TOKEN = re.compile(_URL.pattern + r'|\([^()（）\n\r]+\)|（[^()（）\n\r]+）', re.I)
+
+
+def _published_links(selected, corpus):
+    """Resolve only repeated, fully qualified labels emitted by full_citations."""
+    from report_service.full_citations import CITATION_STAGES, ENTERPRISE_STAGES
+    from report_service.full_contract import get_stage
+    selected_ids = {id(row) for row in selected}
+    targeted = {(row['projectKey'], row['reportRequestId'], row['sourceFile'])
+                for row in corpus if id(row) in selected_ids}
+    if not targeted:
+        return {}
+    stages = [get_stage(stage, mode='deep') for stage in CITATION_STAGES]
+    by_file = {stage['filename']: stage for stage in stages}
+    definitions, references = {}, {}
+    for row in corpus:
+        scope = row['projectKey'], row['reportRequestId'], row['sourceFile']
+        stage = by_file.get(row['sourceFile'])
+        if scope not in targeted or not stage:
+            continue
+        if id(row) in selected_ids:
+            references[id(row)] = []
+        # The producer expands each source once, e.g.
+        # (主导产业来源1：https://...；主导产业来源2). Enterprise
+        # labels additionally carry the issuing model call's 16-hex scope.
+        for group in _CITATION_TOKEN.findall(row['text']):
+            if group[0] not in '(（':
+                continue
+            for entry in group[1:-1].split('；'):
+                label, *url = re.split(r'[：:]', entry.strip(), maxsplit=1)
+                match = re.fullmatch(r'(.{1,40})来源[1-9][0-9]*(·[0-9a-f]{16})?', label)
+                if (not match or match[1] not in stage['parts']
+                        or bool(match[2]) != (stage['id'] in ENTERPRISE_STAGES)):
+                    continue
+                key = scope, label
+                if url:
+                    raw = url[0].strip()
+                    # Any conflicting or malformed definition blocks inheritance.
+                    valid = _URL.fullmatch(raw) and safe_source_url(raw) == raw
+                    if not valid or definitions.get(key, raw) != raw:
+                        definitions[key] = None
+                    else:
+                        definitions[key] = raw
+                elif id(row) in selected_ids:
+                    references[id(row)].append(key)
+    return {identity: [definitions[key] for key in keys if definitions.get(key)]
+            for identity, keys in references.items()}
+
+
+def chat_sources(chunks, *, report_corpus=()):
     """Project only selected chunks; a valid URL is not a factual endorsement."""
+    if report_corpus:
+        chunks = list(chunks)
+    inherited = _published_links(chunks, report_corpus) if report_corpus and chunks else {}
     sources = []
     for chunk in chunks:
         row = chunk if isinstance(chunk, dict) else {}
         text = chunk if isinstance(chunk, str) else row.get('text', '')
         text = text if isinstance(text, str) else str(text or '')
-        candidates = _URL.findall(text)
+        # Published "(label：URL)后文" groups end at the closing parenthesis.
+        candidates = ([url for token in _CITATION_TOKEN.findall(text) for url in _URL.findall(token)]
+                      if id(row) in inherited else _URL.findall(text))
         # Keep provenance already attached to this exact chunk. In particular,
         # never resolve a bare 'source[1]' against another chunk's bibliography.
         for field in ('url', 'source', 'src', 'cite'):
@@ -297,6 +387,7 @@ def chat_sources(chunks):
         for field in ('sources', 'urls'):
             for value in row.get(field, []) if isinstance(row.get(field), list) else []:
                 candidates.append(value.get('url') if isinstance(value, dict) else value)
+        candidates.extend(inherited.get(id(row), ()))
         urls = list(dict.fromkeys(url for value in candidates if (url := safe_source_url(value))))
         source = {
             'id': _label(row.get('id')) or 'chunk_'+hashlib.sha256(text.encode()).hexdigest()[:20],

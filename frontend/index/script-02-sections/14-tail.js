@@ -544,6 +544,7 @@ function kbApplySavedSelection(key,st){
   st.activeId=selected.activeId;st.selectedAt=selected.selectedAt;
 }
 function kbSelectSession(key,st,id){
+  if(key===kbChatKey(cur)&&st.activeId!==id)kbSwitchDraft(cur+'::'+id,cur+'::'+st.activeId);
   st.activeId=id;st.selectedAt=Math.max(Date.now(),kbSelectionStamp(st.selectedAt)+1);
   kbRememberSelection(key,st);persist();kbSyncSession(key,st,true);
 }
@@ -569,6 +570,8 @@ function kbRequestKey(ctx){return ctx.key+'::'+ctx.sessionId;}
 function kbIsRequestPending(){var ctx=kbRequestContext();return !!(ctx&&_kbRequests[kbRequestKey(ctx)]);}
 function kbResetChatRequests(){
   Object.keys(_kbRequests||{}).forEach(function(key){var req=_kbRequests[key];req.cancelled=true;if(req.controller)req.controller.abort();kbProgressClear(req);});
+  var ta=document.getElementById('composerTa');
+  if(ta&&ta._kbDraftKey){ta.value='';ta._kbDraftKey=ta._kbExample=ta._kbDrafts=null;}
   _kbRequests={};_kbTopicScopes={};if(typeof _kbSuggestCache!=='undefined')_kbSuggestCache={};
   window._verifyRequestContext=null;window._verifyInProgress=false;
 }
@@ -684,13 +687,23 @@ function kbSafeSources(sources){
   return (Array.isArray(sources)?sources:[]).filter(function(source){return source&&typeof source==='object';}).slice(0,20).map(function(source){
     var urls=[];(Array.isArray(source.urls)?source.urls:[]).forEach(function(raw){try{var u=new URL(String(raw));if(/^https?:$/.test(u.protocol)&&!u.username&&!u.password&&urls.indexOf(u.href)<0)urls.push(u.href);}catch(_){}});
     var result={id:String(source.id||''),cite:String(source.cite||''),topic:String(source.topic||''),text:String(source.text||''),urls:urls,traceable:urls.length>0};
+    if(typeof source.sourceFile==='string')result.sourceFile=source.sourceFile;
+    if(source.sourceKind==='uploaded_excerpt')result.sourceKind=source.sourceKind;
     if(source.correction&&typeof source.correction==='object'&&['active','needs_review'].indexOf(source.correction.status)>=0)result.correction={status:source.correction.status,sectionTitle:String(source.correction.sectionTitle||'').slice(0,500)};
     return result;
   });
 }
 function kbSourcesHtml(sources){
   if(!sources.length)return '<p class="kb-sources-empty">本次回答未返回可追溯材料，相关结论需要另行核实。</p>';
-  return sources.map(function(s,i){return '<article class="kb-source-card"><strong>['+(i+1)+'] '+kbEscape(s.cite||s.topic||'材料片段')+'</strong>'+
+  return sources.map(function(s,i){
+    var file=s.sourceFile||'',cite=s.cite||'',topic=s.topic||'';
+    var label=s.sourceKind==='uploaded_excerpt'?'':kbMaterialFileLabel(file)||kbMaterialFileLabel(cite);
+    var chinese=/[\u3400-\u9fff]/;
+    var named=cite!==topic&&cite!==file&&chinese.test(cite)&&!/^https?:\/\//i.test(cite);
+    var title=(named&&cite)||label||(chinese.test(file)&&file)||(chinese.test(topic)&&topic)||cite||file||topic||'材料片段';
+    var originals=[file,cite].filter(function(value,index,all){return value&&value!==title&&all.indexOf(value)===index;});
+    return '<article class="kb-source-card"><strong>['+(i+1)+'] '+kbEscape(title)+'</strong>'+
+    (originals.length?'<details><summary>查看原始标注</summary><p>'+originals.map(kbEscape).join('<br>')+'</p></details>':'')+
     (s.correction?'<p class="kb-detail-state">'+(s.correction.status==='needs_review'?'旧修订 · 待复核（原材料已更新）':'用户纠正 · 待核验')+'</p>':'')+'<p>'+kbEscape(s.text.slice(0,220))+'</p>'+(s.text.length>220?'<details><summary>查看完整片段</summary><p>'+kbEscape(s.text)+'</p></details>':'')+
     (s.urls.length?'<div class="kb-source-links">'+s.urls.map(function(u,n){return '<a href="'+kbEscape(u)+'" target="_blank" rel="noopener noreferrer">原始来源'+(s.urls.length>1?' '+(n+1):'')+'</a>';}).join(' ' )+'</div>':'<small>未附原始链接 · 待核来源</small>')+'</article>';}).join('');
 }
@@ -2192,13 +2205,18 @@ function kbDetailEditableHtml(value,kbIdx,itemIdx){
   });
   closeList();return out.join('');
 }
+function kbMaterialFileLabel(file){
+  if(!file||/^[a-z]+:\/\//i.test(file))return '';
+  var name=file.split(/[\\/]/).pop();
+  var labels={'01a_economy.md':'经济概况','01b_population.md':'人口与人才','01c_transport_land.md':'交通与空间','01d_life_support.md':'生活配套','02_industry_direction.md':'产业方向','03_competition.md':'区域竞争','04_policy_trends.md':'政策与规划','05a_target_enterprises_dir1.md':'方向一企业研究','05b_target_enterprises_dir2.md':'方向二企业研究','05c_target_enterprises_dir3.md':'方向三企业研究','06_supply_chain_gaps.md':'产业链研究','07_matching_score.md':'企业评分','07_enterprise_scores.md':'企业评分'};
+  return Object.prototype.hasOwnProperty.call(labels,name)?labels[name]:'';
+}
 function kbDetailMeta(value,index){
   var item=value&&typeof value==='object'?value:{},text=kbDetailSourceText(value),first=text.split(/\r?\n/).filter(function(line){return line.trim();})[0]||'';
-  var file=String(item.sourceFile||item.src||item.cite||''),name=file.split(/[\\/]/).pop();
-  var labels={'01a_economy.md':'经济概况','01b_population.md':'人口与人才','01c_transport_land.md':'交通与空间','01d_life_support.md':'生活配套','02_industry_direction.md':'产业方向','03_competition.md':'区域竞争','04_policy_trends.md':'政策与规划','05a_target_enterprises_dir1.md':'方向一企业研究','05b_target_enterprises_dir2.md':'方向二企业研究','05c_target_enterprises_dir3.md':'方向三企业研究','06_supply_chain_gaps.md':'产业链研究','07_matching_score.md':'企业评分','07_enterprise_scores.md':'企业评分'};
-  var source=labels[name]||file||(item.origin==='user'?'用户补充':'来源未标注');
+  var file=String(item.sourceFile||item.src||item.cite||''),label=kbMaterialFileLabel(file);
+  var source=label||file||(item.origin==='user'?'用户补充':'来源未标注');
   var heading=first.match(/^\s*#{1,4}\s+(.+)$/),quoted=first.match(/本子章节[“「"]([^”」"]{2,36})[”」"]/);
-  var title=heading?heading[1]:quoted?quoted[1]:labels[name]||String(item.title||'');
+  var title=heading?heading[1]:quoted?quoted[1]:label||String(item.title||'');
   if(!title){var clean=first.replace(/^\s*(?:\d+[.)、]\s*|[-•]\s+)/,'').replace(/\*\*/g,'');title=clean.length<=28?clean:'知识片段';}
   return {title:title||'知识片段',source:source,file:file,number:String(index+1).padStart(2,'0')};
 }
@@ -2304,13 +2322,23 @@ function kbDetail(i){
   var _displayPairs=_userPairs.concat(_warnGroups).concat(_picked);
   var _pickedRest=(_donePairs.length+_normalPairs.length)-_picked.length;
   var _moreCount=_pickedRest>0?_pickedRest:0;
-  var displayKnown=_displayPairs.map(function(p2){return p2.text;});
+  var titleCounts=Object.create(null);
+  var metadata=_displayPairs.map(function(pair,pos){
+    var meta=kbDetailMeta(_rawKnown[pair.origIdx],pos);
+    titleCounts[meta.title]=(titleCounts[meta.title]||0)+1;
+    return meta;
+  });
   var indexHtml=_displayPairs.map(function(pair,pos){
-    var meta=kbDetailMeta(_rawKnown[pair.origIdx],pos),target='kb-card-'+i+'-'+pair.origIdx;
-    return '<button class="kb-detail-index-link" data-target="'+target+'" onclick="kbJumpToDetail('+i+','+pair.origIdx+')" title="'+kbEscape(meta.title)+'"><span>'+meta.number+'</span><span>'+kbEscape(meta.title)+'</span></button>';
+    var meta=metadata[pos],target='kb-card-'+i+'-'+pair.origIdx,title=meta.title;
+    if(titleCounts[title]>1){
+      var line=kbDetailSourceText(_rawKnown[pair.origIdx]).split(/[\r\n]+/).find(function(s){return s.trim()&&s.trim().replace(/^#{1,4}\s+/,'')!==title;});
+      var excerpt=Array.from((line||'').trim());
+      title+=' · '+(excerpt.length?excerpt.slice(0,18).join('')+(excerpt.length>18?'…':''):'资料 '+meta.number);
+    }
+    return '<button class="kb-detail-index-link" data-target="'+target+'" onclick="kbJumpToDetail('+i+','+pair.origIdx+')" title="'+kbEscape(title)+'"><span>'+meta.number+'</span><span>'+kbEscape(title)+'</span></button>';
   }).join('');
   var knownHtml=_displayPairs.length?_displayPairs.map(function(pair,pos){
-    var raw=_rawKnown[pair.origIdx],meta=kbDetailMeta(raw,pos),warn=pair.text.indexOf('⚠️')>=0;
+    var raw=_rawKnown[pair.origIdx],meta=metadata[pos],warn=pair.text.indexOf('⚠️')>=0;
     var confirmed=KB_CONFIRMS[cur]&&KB_CONFIRMS[cur][i]&&KB_CONFIRMS[cur][i][pair.origIdx];
     var isUser=raw&&typeof raw==='object'&&raw.origin==='user';
     var edited=!!(raw&&raw._kbUserEdited),needsReview=raw&&raw._kbEditStatus==='needs_review';
@@ -2400,8 +2428,20 @@ function closeKbDetail(){
   return true;
 }
 
+// Unsent writing belongs only to this composer and session. Never save an untouched example.
+function kbSwitchDraft(key,previous){
+  var ta=document.getElementById('composerTa');if(!ta||view!=='knowledge')return;
+  var old=ta._kbDraftKey||previous;
+  if(old&&old!==key){
+    var drafts=ta._kbDrafts||(ta._kbDrafts=Object.create(null));
+    if(ta.value&&ta.value!==ta._kbExample)drafts[old]=ta.value;
+    ta.value=drafts[key]||'';delete drafts[key];ta._kbExample=null;
+  }
+  ta._kbDraftKey=key;
+}
 function kbRefreshTopicScope(){
   var topic=kbActiveTopic(),p=P();
+  kbSwitchDraft(kbScopeKey());
   document.querySelectorAll('.kb-topic-card[data-kb-topic],.topic-row').forEach(function(row,index){
     var value=row.getAttribute&&row.getAttribute('data-kb-topic');
     var active=!!topic&&(value===topic.t||String(index)===String((p.kb||[]).indexOf(topic))||value===String((p.kb||[]).indexOf(topic)));
@@ -2414,12 +2454,14 @@ function kbRefreshTopicScope(){
 }
 function setKbActiveTopic(idx,k){
   var key=kbScopeKey();if(key)_kbTopicScopes[key]=k.t;
-  if(typeof renderComposer==='function')renderComposer();kbRefreshTopicScope();
+  kbRefreshTopicScope();
 }
 function clearKbActiveTopic(){
   var key=kbScopeKey();if(key)delete _kbTopicScopes[key];
   var old=document.getElementById('kbTopicBadge');if(old)old.remove();
-  if(typeof renderComposer==='function')renderComposer();kbRefreshTopicScope();
+  kbRefreshTopicScope();
+  var ta=document.getElementById('composerTa');
+  if(ta&&ta._kbExample){if(ta.value===ta._kbExample)ta.value='';ta._kbExample=null;}
 }
 // Choosing a topic prepares an editable question; only Send calls the model.
 function askAboutKb(i){
