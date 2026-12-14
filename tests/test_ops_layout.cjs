@@ -239,9 +239,10 @@ test('report progress, specialist sources and expanded waves escape provider-sup
   assert.equal(selected, hostileId); assert.equal(h.ctx.injected, undefined);
 });
 
-test('RAG workspace selector keeps all same-city roots, material counts and exact identity', async () => {
+test('RAG workspace selector keeps a registered empty root, historic material and exact escaped identity', async () => {
   const h = await boot(); h.admin();
   const oddKey = 'team-"<B>';
+  h.ctx.CITY_WORKSPACES={'同城':{projectKey:oddKey}};
   h.ctx.PROJECTS = {alpha: {city: '同城', kb: [{known: ['one']}]}, [oddKey]: {city: '同城', kb: []}, noKb: {city: '同城'}};
   h.ctx.ragCity = oddKey;
   const html = h.ctx.ragCityOptions();
@@ -357,7 +358,8 @@ test('authenticated application entry enables the admin layout body class and lo
 test('RAG poll retains drafts only in their original workspace and resets scroll when switching', async () => {
   for (const page of ['upload', 'query']) {
     const h = await boot(); h.admin(); h.ctx.bind = () => {};
-    h.ctx.PROJECTS = {alpha: {city: '同城', kb: [{t: '本区主题', known: []}]}, beta: {city: '同城', kb: [{t: '新区主题', known: []}]}};
+    h.ctx.CITY_WORKSPACES={'同城':{projectKey:'alpha'}};
+    h.ctx.PROJECTS = {alpha: {city: '同城', kb: [{t: '本区主题', known: []}]}, beta: {city: '同城', kb: [{t: '新区主题', known: ['原有乙资料']}]}};
     h.ctx.opsTab = 'rag'; h.ctx.OPS_UI.rag.tab = page; h.ctx.ragCity = 'alpha';
     h.ctx.renderOpsV2();
     const id = page === 'upload' ? 'ragUpNature' : 'ragChatIn';
@@ -406,6 +408,7 @@ function mountRagForm(h) {
     h.nodes.opsContent = {scrollTop: 0, querySelectorAll: () => fields};
   }});
   h.ctx.bind = () => {};
+  h.ctx.CITY_WORKSPACES={'同城':{projectKey:'alpha'}};
   h.ctx.PROJECTS = {alpha: {city: '同城', kb: [{t: '甲资料', known: ['甲工作区材料']}]}, beta: {city: '同城', kb: [{t: '乙资料', known: ['乙工作区材料']}]}};
   h.ctx.opsTab = 'rag'; h.ctx.OPS_UI.rag.tab = 'query'; h.ctx.ragCity = 'alpha';
   h.ctx.renderOpsV2();
@@ -465,7 +468,8 @@ test('ordinary RAG renders still preserve unsent drafts only within the active w
 
 test('RAG workspace switching clears completed chat and rejects stale or mismatched commits', async () => {
   const h = await boot(); h.admin(); h.ctx.bind = () => {}; h.ctx.toast = () => {};
-  h.ctx.PROJECTS = {alpha: {city: '同城', kb: [{t: '甲资料', known: []}]}, beta: {city: '同城', kb: [{t: '乙资料', known: []}]}};
+  h.ctx.CITY_WORKSPACES={'同城':{projectKey:'alpha'}};
+  h.ctx.PROJECTS = {alpha: {city: '同城', kb: [{t: '甲资料', known: []}]}, beta: {city: '同城', kb: [{t: '乙资料', known: ['原有乙资料']}]}};
   h.ctx.opsTab = 'rag'; h.ctx.OPS_UI.rag.tab = 'query'; h.ctx.ragCity = 'alpha'; h.ctx.renderOpsV2();
   const original = {role: 'assistant', content: '只属于甲工作区的已完成结论', workspaceKey: 'alpha'};
   h.ctx.ragChatMsgs = [original]; h.ctx.ragChatPending = original;

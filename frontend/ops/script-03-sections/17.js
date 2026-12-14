@@ -350,8 +350,26 @@ function ragWorkspaceLabel(key){
   }
   return kind+(name?' · '+name:'');
 }
+function ragWorkspaceKeys(){
+  return Object.keys(PROJECTS).filter(function(key){
+    var p=PROJECTS[key];if(!p||!Array.isArray(p.kb))return false;
+    // Registered city roots stay available before their first material upload.
+    if(opsWorkspaceKind(key)==='地区主工作区')return true;
+    // Demand records and other children belong in project management. Their
+    // evidence, reports and follow-up records are never removed by this view.
+    var parent=p.workspaceId||p.parentProjectKey||p.parentKey||p.parentProjKey||p.parent;
+    if(p.isDemand===true||parent&&parent!==key)return false;
+    if(knowledgeMaterialCorpus(key,p).length)return true;
+    // A retained original still matters when parsing has not produced chunks.
+    var files=typeof UPLOADS!=='undefined'&&UPLOADS[key],tombs=typeof UPLOAD_TOMBS!=='undefined'&&UPLOAD_TOMBS||{};
+    return Array.isArray(files)&&files.some(function(file){
+      if(!file||file.deleted||!file.name)return false;
+      var tomb=tombs[key+'::'+file.name];return !tomb||file.ts&&file.ts>tomb;
+    });
+  });
+}
 function ragWorkspaceOverview(activeKey){
-  var keys=Object.keys(PROJECTS).filter(function(k){return PROJECTS[k]&&Array.isArray(PROJECTS[k].kb);});
+  var keys=ragWorkspaceKeys();
   if(keys.length<=1)return '';
   var byCity=Object.create(null),currentCity=PROJECTS[activeKey]&&PROJECTS[activeKey].city;
   keys.forEach(function(k){var city=PROJECTS[k].city||'未填写城市';(byCity[city]=byCity[city]||[]).push(k);});
@@ -369,12 +387,11 @@ function ragWorkspaceOverview(activeKey){
   return css+'<section class="rag-workspace-panel"><button type="button" class="rag-workspace-toggle" aria-expanded="'+!!ragOverviewOpen+'" aria-controls="ragWorkspaceList" onclick="ragOverviewOpen=!ragOverviewOpen;renderOpsV2()"><span><strong>工作区与报告来源</strong><small>'+cities.length+' 个城市 · '+keys.length+' 个工作区 · 点击切换查看</small></span><span>'+(ragOverviewOpen?'收起 ▴':'展开 ▾')+'</span></button><div id="ragWorkspaceList"'+(ragOverviewOpen?' class="rag-workspace-grid"':' hidden')+'>'+rows+'</div></section>';
 }
 function ragProjKey(){
-  // 【2026-09-18】放宽：原来要求 kb 里已有材料，导致「＋新增城市」建的空城市
-  // 会在下面 keys.indexOf(ragCity) 处被踢回旧城市，新城市切不进去也传不了材料。
-  // 只要有 kb 数组结构就算有效城市；默认选中仍优先已初始化/材料多的项目（见下 sort）。
-  var keys=Object.keys(PROJECTS).filter(function(k){var p=PROJECTS[k];return p&&Array.isArray(p.kb);});
+  var keys=ragWorkspaceKeys();
   if(!keys.length) return null;
   if(!ragCity||keys.indexOf(ragCity)<0){
+    var previous=PROJECTS[ragCity],workspace=previous&&opsCityWorkspace(previous.city);
+    if(workspace&&keys.indexOf(workspace.projectKey)>=0){ragCity=workspace.projectKey;return ragCity;}
     // 默认优先：流水线初始化过的项目(kbInitTs) > 材料量最大的项目
     var best=keys.slice().sort(function(a,b){
       var pa=PROJECTS[a],pb=PROJECTS[b];
@@ -391,7 +408,7 @@ function ragProjKey(){
 }
 function ragCityOptions(){
   var activeKey=ragProjKey();
-  return Object.keys(PROJECTS).filter(function(key){return PROJECTS[key]&&Array.isArray(PROJECTS[key].kb);}).sort(function(a,b){var x=PROJECTS[a].city||'',y=PROJECTS[b].city||'';return x.localeCompare(y)||a.localeCompare(b);}).map(function(key){var p=PROJECTS[key],count=knowledgeMaterialCorpus(key,p).length;return '<option value="'+_authEscape(key)+'"'+(key===activeKey?' selected':'')+'>'+_authEscape((p.city||'未填写城市')+' · '+ragWorkspaceLabel(key)+' · '+count+' 条材料')+'</option>';}).join('');
+  return ragWorkspaceKeys().sort(function(a,b){var x=PROJECTS[a].city||'',y=PROJECTS[b].city||'';return x.localeCompare(y)||a.localeCompare(b);}).map(function(key){var p=PROJECTS[key],count=knowledgeMaterialCorpus(key,p).length;return '<option value="'+_authEscape(key)+'"'+(key===activeKey?' selected':'')+'>'+_authEscape((p.city||'未填写城市')+' · '+ragWorkspaceLabel(key)+' · '+count+' 条材料')+'</option>';}).join('');
 }
 function opsRagSelectTab(tab){if(['materials','upload','query','history'].indexOf(tab)<0)return;OPS_UI.rag.tab=tab;renderOpsV2();}
 function opsRag(){

@@ -281,12 +281,54 @@ test('RAG selector keeps historic sources but labels and prioritizes only the re
   assert.equal(h.ctx.ragProjKey(), 'main');
   h.ctx.ragCity = 'deleted-old-workspace'; assert.equal(h.ctx.ragProjKey(), 'main');
   const html = h.ctx.ragCityOptions();
-  assert.match(html, /value="main" selected>闵行区 · 地区主工作区 · 0 条材料/); assert.match(html, /value="report_legacy">闵行区 · 历史报告基础库 · 1 条材料/); assert.match(html, /value="old">闵行区 · 旧工作区 1 · 0 条材料/);
+  assert.match(html, /value="main" selected>闵行区 · 地区主工作区 · 0 条材料/); assert.match(html, /value="report_legacy">闵行区 · 历史报告基础库 · 1 条材料/); assert.doesNotMatch(html, /value="old"/);
   h.ctx.ragOverviewOpen = true;
   const overview = h.ctx.ragWorkspaceOverview('main');
   assert.doesNotMatch(overview, /独立主账号|互不共享数据|邀请码 CURRENT/);
   assert.match(overview, /工作区与报告来源/);
   assert.equal((overview.match(/<strong>地区主工作区(?:<span class="rag-workspace-current">当前<\/span>)?<\/strong>/g) || []).length, 1);
+});
+
+test('RAG removes empty legacy and demand entries while preserving all four city roots and business records', async () => {
+  const h = await boot(); h.admin();
+  const cities = [['hz','湖州市',185],['mh','闵行区',255],['sz','苏州',204],['suizhou','随州市',224]];
+  for (const [key,city,count] of cities) {
+    h.ctx.CITY_WORKSPACES[city]={projectKey:key};
+    h.ctx.PROJECTS[key]={id:key,workspaceId:key,city,kb:[{t:'原有材料',known:Array.from({length:count},(_,i)=>city+'原文'+i)}]};
+    h.ctx.PROJECTS[key+'_old']={city,kb:[]};
+    h.ctx.PROJECTS[key+'_demand']={city,workspaceId:key,isDemand:true,topic:'原有招商诉求',kb:[],clues:[{name:'原有企业'}]};
+  }
+  h.ctx.PROJECTS.mh_with_material={city:'闵行区',workspaceId:'mh',isDemand:true,kb:[{known:Array(207).fill('项目自有资料')}],topic:'原有项目'};
+  h.ctx.PROJECTS.parented={city:'闵行区',parentKey:'mh',kb:[{known:['子项目资料']} ]};
+  h.ctx.DOCK_LOGS={mh_demand:[{note:'原有跟进'}]};
+  const before=JSON.stringify([h.ctx.PROJECTS,h.ctx.DOCK_LOGS,h.ctx.CITY_WORKSPACES,h.ctx.USER_PROFILES,h.ctx.INVITE_CODES]);
+  const calls=h.calls.length;
+  h.ctx.ragCity='sz_demand';
+  assert.equal(h.ctx.ragProjKey(),'sz');
+  const html=h.ctx.ragCityOptions();
+  assert.equal((html.match(/<option /g)||[]).length,4);
+  for(const [key,city,count] of cities)assert.match(html,new RegExp('value="'+key+'"[^>]*>'+city+' · 地区主工作区 · '+count+' 条材料'));
+  assert.doesNotMatch(html,/_old|_demand|mh_with_material|parented/);
+  h.ctx.ragOverviewOpen=true;
+  const overview=h.ctx.ragWorkspaceOverview('sz');
+  assert.match(overview,/4 个城市 · 4 个工作区/);
+  assert.doesNotMatch(overview,/旧工作区|原有项目/);
+  assert.equal(JSON.stringify([h.ctx.PROJECTS,h.ctx.DOCK_LOGS,h.ctx.CITY_WORKSPACES,h.ctx.USER_PROFILES,h.ctx.INVITE_CODES]),before);
+  assert.equal(h.calls.length,calls);
+});
+
+test('RAG retains historic material and unparsed originals but excludes deleted-file-only empty entries',async()=>{
+  const h=await boot();h.admin();seedCity(h);
+  h.ctx.PROJECTS.uploaded={city:'闵行区',kb:[]};
+  h.ctx.PROJECTS.removed_file={city:'闵行区',kb:[]};
+  h.ctx.UPLOADS={uploaded:[{name:'待解析原件.pdf',parseFailed:true,ts:1}],removed_file:[{name:'已删.pdf',ts:1}]};
+  h.ctx.UPLOAD_TOMBS={'removed_file::已删.pdf':2};
+  h.ctx.ragCity='old';assert.equal(h.ctx.ragProjKey(),'main');
+  const html=h.ctx.ragCityOptions();
+  assert.match(html,/value="main"/);assert.match(html,/value="report_legacy"/);assert.match(html,/value="uploaded"/);
+  assert.doesNotMatch(html,/value="old"|value="removed_file"/);
+  h.ctx.ragCity='uploaded';assert.equal(h.ctx.ragProjKey(),'uploaded');
+  assert.equal(h.ctx.UPLOADS.uploaded[0].name,'待解析原件.pdf');
 });
 
 test('published reports use workspace labels and keep report identifiers out of recipient account labels', async () => {
