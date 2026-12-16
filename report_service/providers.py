@@ -49,6 +49,7 @@ import hashlib
 import ipaddress
 import json
 import math
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -89,6 +90,17 @@ _SENSITIVE_HEADERS = ("Authorization", "X-Subscription-Token", "X-Api-Key", "Api
 
 class ProviderError(RuntimeError):
     """A sanitized provider failure (no credentials in the message)."""
+
+
+def _is_retrieval_timeout(error):
+    """Recognize transport timeouts without inspecting upstream error text."""
+    if isinstance(error, ProviderError):
+        error = error.__cause__
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code in (408, 504)
+    if isinstance(error, urllib.error.URLError):
+        error = error.reason
+    return isinstance(error, TimeoutError)
 
 
 # --- endpoint / SSRF validation --------------------------------------------
@@ -534,12 +546,55 @@ class OpenAIResearchProvider:
         company_mode = any(term in query for term in ('企业名录', '上市公司', '企业官网', '公司公告',
                            '公司名单', '供应商', '项目 基地 工厂 扩产 公告'))
         company_mode = company_mode or ('全国' in query and any(term in query for term in ('企业','公司','制造')))
-        urls = auxiliary.discover(query, self._request, max_sources=16 if company_mode else 8,
-                                  company_mode=company_mode)
+        options = dict(max_sources=16 if company_mode else 8, company_mode=company_mode)
         # The selected OpenAI path must never call the unfunded legacy search.
         # Only separately fetched originals are evidence; discovery prose is not.
-        originals = fetch_public_originals(urls)
-        return {'results': originals[:max(1, min(count, MAX_SEARCH_COUNT))]}
+        limit = max(1, min(count, MAX_SEARCH_COUNT))
+        deadline = getattr(self, 'chain_search_deadline', None)
+        if deadline is None:
+            urls = auxiliary.discover(query, self._request, **options)
+            return {'results': fetch_public_originals(urls)[:limit]}
+
+        import threading
+        try:
+            urls = self._discover_chain_urls(auxiliary, query, options, deadline)
+        except (TimeoutError, ProviderError, urllib.error.URLError) as error:
+            if not _is_retrieval_timeout(error):
+                raise
+            return {'results': [], 'partial_timeout': True}
+        if time.monotonic() >= deadline:
+            return {'results': [], 'partial_timeout': True}
+        timed_out = threading.Event()
+        originals = fetch_public_originals(urls, deadline=deadline, timed_out=timed_out)
+        payload = {'results': originals[:limit]}
+        if timed_out.is_set():
+            payload['partial_timeout'] = True
+        return payload
+
+    def _discover_chain_urls(self, auxiliary, query, options, deadline):
+        from concurrent.futures import ThreadPoolExecutor
+
+        def remaining():
+            seconds = deadline - time.monotonic()
+            if seconds <= 0:
+                raise TimeoutError()
+            return seconds
+
+        def request(req, *, timeout):
+            response = self._request(req, timeout=min(timeout, remaining()))
+            if response[0] in (408, 504):
+                raise TimeoutError()
+            return response
+
+        # A socket timeout bounds inactivity, not DNS and the whole response.
+        # Only this caller can start downloads, so a late discovery is inert.
+        remaining()
+        pool = ThreadPoolExecutor(max_workers=1)
+        try:
+            pending = pool.submit(auxiliary.discover, query, request, **options)
+            return pending.result(timeout=remaining())
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
 
     def _primary_search(self, query, count):
         if self.search_provider == "exa":

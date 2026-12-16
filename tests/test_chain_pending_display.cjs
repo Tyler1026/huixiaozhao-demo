@@ -72,3 +72,74 @@ test('assessment grid keeps the label beside cards and collapses unused columns'
   assert.match(css,/data-chain-mode="assessment"\] \.industry-chain-nodes\s*\{[^}]*repeat\(auto-fit/);
   assert.doesNotMatch(css,/\.industry-chain-row\s*\{[^}]*display:\s*block\s*!important/);
 });
+
+for(const side of ['index','ops']){
+  const delivery='供货、交付和签收记录',sourcing='供应商分布及采购来源',production='投产时间、实际产量和良率记录',orders='采购方、订单和实际用量';
+  function industry(name,missing){
+    const n=entry(name);
+    n.development_analysis={evidence_state:'industry_background'};
+    n.assessment.judgment.missing=missing;
+    return n;
+  }
+  test(side+' 22 pending nodes show lane-specific checks and only prioritize requests already recorded for the node',()=>{
+    const c=context(side),evidence={assessment:value({status:'summary'})};
+    const groups=['上游','中游','下游'].map((seg,i)=>({seg,nodes:Array.from({length:[3,12,7][i]},(_,k)=>
+      industry('材料'+i+'-'+k,[delivery,sourcing,production,orders]))}));
+    groups[1].nodes[0].assessment.judgment.missing=[delivery,'产品规格和验证记录'];
+    groups[2].nodes[0].assessment.judgment.missing=[delivery];
+    groups[2].nodes[1].assessment.judgment.missing=['自定义核查项',orders];
+    groups[0].nodes[0].development_analysis={evidence_state:'local_lead'};
+    groups[0].nodes[0].assessment.judgment.missing=['生产主体和实际厂址'];
+    const before=JSON.stringify(groups);
+    const html=c.chainExplorerHtml('电子材料',groups,null,{},[],'partial',evidence);
+    const gaps=[...html.matchAll(/class="chain-pending-gap">待核实项 · ([^<]*)</g)].map(m=>m[1]);
+    assert.deepEqual(gaps,['生产主体和实际厂址',sourcing,sourcing,'产品规格和验证记录',...Array(11).fill(production),
+      delivery,'自定义核查项',...Array(5).fill(orders)]);
+    for(const label of ['核对供应商','核对生产','核对采购'])assert.ok(html.includes('class="chain-layout-rating">'+label+'</span>'));
+    for(const action of ['查找本地供应商','核实本地生产主体','查找本地采购方'])assert.ok(html.includes(action));
+    assert.equal((html.match(/class="chain-check-label">行业背景/g)||[]).length,21);
+    assert.equal((html.match(/data-chain-rating="unknown"/g)||[]).length,22);
+    assert.match(html,/仅有行业背景/);assert.match(html,/均未形成强弱结论/);
+    assert.ok(html.includes([delivery,sourcing,production,orders].join('；')));
+    assert.equal(JSON.stringify(groups),before);
+  });
+  test(side+' ties, small sets, mixed assessments, delivery risks and unspecified lanes keep the original request',()=>{
+    const c=context(side),rows=Array.from({length:3},(_,i)=>industry('材料'+i,[delivery,production]));
+    assert.equal(c.chainRepeatedGap(rows.slice(1)),undefined);
+    assert.equal(c.chainRepeatedGap(rows.concat(rows.map(n=>industry(n.name,[orders])))),undefined);
+    assert.equal(c.chainPendingGap(rows[0],'',delivery),delivery);
+    rows[0].development_analysis.delivery_risk=true;
+    assert.equal(c.chainPendingGap(rows[0],'中游',delivery),delivery);
+    const rated=entry('材料乙');rated.assessment=value({level:'mid',status:'assessed',reason:'有具体约束'});
+    const html=c._renderRichChain('方向',[{seg:'中游',nodes:rows.concat(rated)}],null,{},[],'partial',{assessment:value({status:'summary'})});
+    assert.equal((html.match(/待核实项 · 供货、交付和签收记录/g)||[]).length,3);
+  });
+  test(side+' supplement errors are counted by text and escaped without implying 26 distinct failures',()=>{
+    const c=context(side),timeout='公开检索达到时间预算，未完成的部分保留待核';
+    const errors=Array.from({length:24},(_,i)=>({code:'timeout-'+i,message:timeout})).concat('未取得原文',{message:'未取得原文'});
+    const before=JSON.stringify(errors),render=errors=>c.chainLayoutMetaHtml({nodeResearch:{status:'partial',errors}},'partial',22,0);
+    const html=render(errors);
+    assert.match(html,/错误记录 26 条/);assert.match(html,/同文合并，原始记录 26 条/);
+    assert.equal((html.match(/<li>/g)||[]).length,2);
+    assert.ok(html.includes(timeout+' · 出现 24 次'));assert.ok(html.includes('未取得原文 · 出现 2 次'));
+    assert.equal(JSON.stringify(errors),before);
+    const extra=render(['<svg>','<svg>',{code:'__proto__'},null]);
+    assert.match(extra,/&lt;svg&gt; · 出现 2 次/);assert.doesNotMatch(extra,/<svg>/);
+    assert.match(extra,/__proto__ · 出现 1 次/);assert.match(extra,/未提供错误说明 · 出现 1 次/);
+  });
+  test(side+' new original and city-related counts preserve explicit zero and suppress inconsistent totals',()=>{
+    const c=context(side);
+    const render=coverage=>c.chainLayoutMetaHtml({nodeResearch:{status:'partial',coverage:{total:22,...coverage}}},'partial',22,0);
+    for(const [new_originals,city_related_originals] of [[0,0],[17,0],[22,8]]){
+      const html=render({new_originals,city_related_originals});
+      assert.ok(html.includes('命中新原文 '+new_originals+' 项 · 其中含本地线索 '+city_related_originals+' 项'));
+      assert.match(html,/本地关联不代表实际供货/);
+    }
+    for(const wrong of [{},{total:23,new_originals:6},{new_originals:23},{new_originals:-1},{new_originals:1.5},{new_originals:'2'}]){
+      assert.doesNotMatch(render(wrong),/命中新原文|其中含本地线索/);
+    }
+    for(const city_related_originals of [undefined,-1,1.5,3,'2']){
+      assert.doesNotMatch(render({new_originals:2,city_related_originals}),/其中含本地线索/);
+    }
+  });
+}

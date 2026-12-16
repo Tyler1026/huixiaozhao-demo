@@ -49,8 +49,7 @@ class CityTargetTests(unittest.TestCase):
         base = bundle(['湖州某厂近期披露了' + name + '的中试规划，具体时间未定。' for name in names])
         result = {'chain': [{'nodes': [{'id': name, 'name': name} for name in names]}]}
         targets = city_targets(result, {}, base, CTX)
-        self.assertEqual(len(targets), 12)
-        self.assertEqual(sum(n.get('research_status') == 'deferred' for n in result['chain'][0]['nodes']), 4)
+        self.assertEqual([target['name'] for target in targets], names)
 
     def test_existing_operation_does_not_hide_new_counterevidence(self):
         base = bundle([OPERATION])
@@ -125,10 +124,13 @@ class CityTargetTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0]['node_targets'], [PRODUCT])
         self.assertNotIn('basis', calls[0])
-        self.assertLessEqual(calls[0]['deadline_seconds'], 20)
+        self.assertTrue(calls[0]['city_chain'])
+        self.assertEqual(calls[0]['deadline_seconds'], 45)
         self.assertEqual(sources, [OPERATION, BASE])
         self.assertEqual(node['development_analysis']['grade'], 'A')
         self.assertEqual(summary['coverage']['completed'], 1)
+        self.assertEqual(summary['coverage']['new_originals'], 1)
+        self.assertEqual(summary['coverage']['city_related_originals'], 1)
         self.assertEqual(node['research_status'], 'ready')
 
     def test_failed_and_skipped_search_keep_base_and_distinct_states(self):

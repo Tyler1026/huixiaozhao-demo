@@ -8,6 +8,7 @@ import re
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 from .auth import AuthError, require_session
 from .auth_routes import error_response
@@ -177,9 +178,15 @@ def serve_topic_chain(handler, body, *, complete, audit, research=research_topic
         try:
             if package_loader is not None:
                 findings = package_loader(dict(context, _researchMode='chain'), handler._scoped_state)
+                from .chain_filing_recheck import previous_filings, recheck_filings, include_filings
+                prior = previous_filings(handler._scoped_state['REPORTSTATE'][key], identity)
                 event('research.status', stage='online_supplement', message='城市材料已读取，正在联网补充产业链原始资料')
+                # Revalidate a small number of same-report public filings in
+                # parallel. Do not take time away from the assessment budget.
+                pool = ThreadPoolExecutor(max_workers=1)
+                revisit = pool.submit(recheck_filings, prior, context)
                 try:
-                    extra = research(context['city'], topic, mode='chain', basis=context['chunks'],
+                    extra = research(context['city'], topic, mode='chain', basis=context['chunks'], city_chain=True,
                         deadline_seconds=60, progress=lambda value:event('research.status', **value))
                 except Exception:
                     extra = {'city':context['city'],'topic':topic,'status':'unavailable',
@@ -187,6 +194,18 @@ def serve_topic_chain(handler, body, *, complete, audit, research=research_topic
                              'message':'联网补充未完成，继续使用当前城市材料包'}]}
                 from .city_chain_supplement import supplement_city_chain
                 findings = supplement_city_chain(findings, extra, context)
+                try:
+                    refreshed = revisit.result(timeout=max(0, 60 - (clock() - started)))
+                    findings['_rechecked_products'] = include_filings(findings, refreshed, context)
+                    incomplete = refreshed.get('incomplete')
+                except Exception:
+                    incomplete = True
+                finally:
+                    pool.shutdown(wait=False, cancel_futures=True)
+                if incomplete:
+                    findings['onlineSupplement']['recheck_incomplete'] = True
+                    findings.setdefault('errors', []).append({'code': 'filing_recheck_incomplete',
+                        'message': '部分历史公告未能重新取得或原文不一致，未沿用其历史判断。'})
             else:
                 findings = research(context['city'], topic, mode='chain', basis=context['chunks'], deadline_seconds=80,
                                     progress=lambda progress: event('research.status', **progress))
@@ -256,12 +275,16 @@ def serve_topic_chain(handler, body, *, complete, audit, research=research_topic
             targets = city_targets(result, assessment_result, findings, context) if has_lanes else []
         else:
             targets = select_node_targets(result, assessment_result, limit=12, include_supported=False)
-        batches = [targets[i:i+6] for i in range(0, len(targets), 6)] if has_lanes else []
-        # Give the city-package path its own 40 s window after classification.
+        # Three parallel questions per city batch, each covering up to four
+        # products. Leave time for discovery AND retrieval of original pages.
+        batch_size = 10 if package_loader is not None else 6
+        batches = [targets[i:i+batch_size] for i in range(0, len(targets), batch_size)] if has_lanes else []
         # Keep the last 75 s of model-start budget for analysis and review.
-        search_deadline = min(280, clock() - started + 40) if package_loader is not None else 140
+        search_deadline = min(280, clock() - started + 135) if package_loader is not None else 140
         for batch_index, batch in enumerate(batches):
-            budget = min(20, max(0, search_deadline - (clock() - started)))
+            remaining_time = max(0, search_deadline - (clock() - started))
+            budget = (min(45, remaining_time / (len(batches) - batch_index))
+                      if package_loader is not None else min(20, remaining_time))
             if budget < 5:
                 remaining = [node for pending in batches[batch_index:] for node in pending]
                 findings = merge_node_research(findings, {
@@ -275,6 +298,7 @@ def serve_topic_chain(handler, body, *, complete, audit, research=research_topic
                                  node_targets=[{'name': t['name'], 'public_company': t['public_company']}
                                                if t.get('public_company') else t['name'] for t in batch],
                                  deadline_seconds=budget,
+                                 **({'city_chain': True} if package_loader is not None else {}),
                                  progress=lambda progress: event('research.status', **progress))
                 if package_loader is not None:
                     extra = validated_supplement(extra, findings, context, batch)
@@ -316,9 +340,13 @@ def serve_topic_chain(handler, body, *, complete, audit, research=research_topic
             annotate_research(result, findings)
         # Grade the final node set once, including late local counterevidence.
         node_analysis = {}
+        from .chain_dimensions import review_document_links, assess_dimensions
+        links, link_review = {}, {'proposed': 0, 'accepted': 0}
         if has_lanes:
             from .chain_node_analysis import analyze_nodes
             event('research.status', stage='node_analysis', message='正在逐环节分析发展阶段、依据和下一步行动')
+            if not source_only:
+                links, link_review = review_document_links(result, findings, context, bounded_complete)
             node_analysis = analyze_nodes(context, result, bounded_complete)
         event('research.status', stage='reasoning', message=('正在保存原文及未完成复核的状态'
               if source_only else '正在对比本地基础与产业要求，并交叉核对补链判断'))
@@ -343,13 +371,26 @@ def serve_topic_chain(handler, body, *, complete, audit, research=research_topic
         for node in [n for group in result['chain'] for n in group['nodes']] + result.get('unclassified', []):
             if node.get('id') in node_assessments:
                 node['assessment'] = node_assessments[node['id']]
+        dimension_sources = assess_dimensions(result, findings, context, links)
         combined_sources = {row['id']: row for row in result.get('sources', [])}
+        for sid, row in dimension_sources.items():
+            combined_sources.setdefault(sid, row)
         for row in assessment_result.get('sources', []):
             combined_sources[row['id']] = row
         result['sources'] = list(combined_sources.values())
         # These are verbatim source statements. Check their archive binding
         # individually so a large collection of quotes is not treated as a report.
         retrieved = {row.get('id'): row for row in findings.get('evidence', [])}
+        for sid, row in dimension_sources.items():
+            # Unlike ordinary excerpts, the linked passages need not repeat
+            # the product name. Independently verify each exact original.
+            original = findings['sources'].get(row['source_id'], {})
+            text = original.get('fulltext', '')
+            if (sid != 'tr_' + hashlib.sha256((row['url'] + '\0' + row['quote']).encode()).hexdigest()[:20]
+                    or row['quote'] not in text or original.get('url') != row['url']
+                    or row.get('fulltext_sha256') != hashlib.sha256(text.encode()).hexdigest()):
+                raise TopicReportError('evidence_validation_failed', '分项评价与归档原文不一致，结果未保存')
+            retrieved.setdefault(sid, row)
         archive_checks = []
         for row in result.get('sources', []):
             original = (findings.get('sources') or {}).get(row.get('source_id')) or {}
@@ -403,7 +444,7 @@ def serve_topic_chain(handler, body, *, complete, audit, research=research_topic
                     'nodeResearch': findings.get('node_research', {}),
                     'publicResearch': findings.get('public_research', {}),
                     'onlineSupplement': findings.get('onlineSupplement', {}),
-                    'nodeAnalysis': node_analysis,
+                    'nodeAnalysis': node_analysis, 'documentReview': link_review,
                     'edges': []}
             # Authoritative writes happen only here, after rechecking access and
             # every effective input while holding the normal state transaction.
