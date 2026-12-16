@@ -1,6 +1,6 @@
 """Bounded public research for interactive topic reports.
 
-Only the public city/topic labels leave this module. Questions and saved basis
+Only public labels selected by the server leave this module. Questions and saved basis
 are checked locally; they are never appended to an external search query.
 Search transport, response limits and URL guards belong to the existing live
 report provider. This module neither downloads arbitrary URLs nor calls a model.
@@ -157,15 +157,16 @@ def search_plan(city, topic, mode='draft'):
         raise ValueError('invalid_mode')
     common = f'{city} {topic}'
     if mode == 'chain':
-        from .topic_chain import research_facets
+        from .topic_chain import _CHIP_TOPIC, research_facets
         facets = research_facets(topic)
         # Intent words otherwise bias every query toward future action plans.
         # These two shorter queries explicitly look for existing local supply.
         subject = re.sub(r'本地化|国产替代|前沿赛道|补链|强链|招引|招商|承接|集聚|培育', '', topic).strip() or topic
-        return [f'{common} 产业链 上游 材料 关键部件 '+ ' '.join(facets['上游'][:5]),
-                f'{common} 产业链 中游 研制 制造 总装 测试 '+ ' '.join(facets['中游'][:5]),
-                f'{common} 产业链 下游 运营 应用 服务 '+ ' '.join(facets['下游'][:5]),
-                f'{common} 产业链 行动方案 全文 site:gov.cn',
+        focus = (('材料供应', '材料制备 量产', '应用 采购') if _CHIP_TOPIC.search(subject)
+                 else ('材料 关键部件', '研制 制造 总装 测试', '运营 应用 服务'))
+        lanes = [f'{common} 产业链 {lane} {role} ' + ' '.join(facets[lane][:5])
+                 for lane, role in zip(('上游', '中游', '下游'), focus)]
+        return lanes + [f'{common} 产业链 行动方案 全文 site:gov.cn',
                 f'{common} 产业链 规划 建成 投产 原文',
                 f'{common} 本地产业链 短板 配套不足 供应缺口 外部依赖 原文',
                 f'{common} 本地产能 研发中试 量产 协同配套 现状 原文',
@@ -189,22 +190,44 @@ def search_plan(city, topic, mode='draft'):
     return queries
 
 
+def _public_nodes(node_targets):
+    """Keep at most six server-selected products and optional public legal names."""
+    from .topic_chain import _DOCUMENT_NAME, _GENERIC_NAMES
+    names = {}
+    for target in node_targets or ():
+        name = target.get('name') if isinstance(target, dict) else target
+        if not isinstance(name, str):
+            continue
+        name = name.strip()
+        if (name in names or name in _GENERIC_NAMES or _DOCUMENT_NAME.search(name)
+                or name in {'解决方案', '整体解决方案', '应用场景', '终端应用'}):
+            continue
+        try:
+            # A slash can be part of a product (DC/DC). Preserve it for
+            # matching the original even though the search label omits it.
+            _public_label(name.replace('/', ' '), 100)
+        except ValueError:
+            continue
+        company = target.get('public_company') if isinstance(target, dict) else None
+        if (not isinstance(company, str) or re.search(r'\d{7,}', company)
+                or not re.fullmatch(r'[\u3400-\u9fffA-Za-z0-9（）()·]{2,50}(?:有限公司|有限责任公司|股份公司)', company)):
+            company = ''
+        names[name] = company
+        if len(names) == 6:
+            break
+    return names
+
+
 def node_search_plan(city, topic, node_targets):
     """Public server-selected node labels only; never private questionnaire text."""
     city = _public_label(city, 40)
     _public_label(topic, 100)
-    names = []
-    for value in node_targets:
-        if not isinstance(value, str):
-            continue
-        value = re.sub(r'[^\u3400-\u9fffA-Za-z0-9（）()·、， ,+\-]', ' ', value).strip()
-        if value and len(value) <= 100 and value not in names:
-            names.append(_public_label(value, 100))
-        if len(names) == 6:
-            break
-    return [query for name in names for query in (
-        f'{city} {name} 企业 产品 产线 供应 需求 已投产',
-        f'{name} 国产化 进口依赖 技术瓶颈 年度报告')]
+    queries = []
+    for product, company in _public_nodes(node_targets).items():
+        name = product.replace('/', ' ')
+        queries.append(f'{city} {name} 生产基地 企业 项目进展 投产 供应 采购需求')
+        queries.append(f'{company or city} {name} 年度报告 交付 履约风险 进口依赖 技术瓶颈')
+    return queries
 
 
 def _publisher(url):
@@ -280,11 +303,27 @@ def _crosscheck_identity(statement):
                 and (grounding._claim_regions(claim) or grounding._claim_companies(claim)))
 
 
-def _balanced_chain_rows(candidates, limit, char_limit=None):
+def _balanced_chain_rows(candidates, limit, char_limit=None, *, targets=(), city=''):
     """Keep whole diagnostic excerpts alongside the three industrial lanes."""
     selected, seen, size = [], set(), 0
-    buckets = {lane: [row for row in candidates if lane in row.get('chain_facets', [])]
-               for lane in ('约束', '基础', '评价', '上游', '中游', '下游')}
+    if targets:
+        from .chain_assessment import _aliases
+        from .chain_node_research import _RISK
+        aliases = _aliases(city)
+
+        def priority(row):
+            # Selection hints only. A place name in a document never grants
+            # the node a local scope, an operational finding or a grade.
+            quote = row['quote']
+            return (any(alias in quote for alias in aliases), bool(_RISK.search(quote)),
+                    bool(_CHAIN_BASE.search(quote) or _CHAIN_CONSTRAINT.search(quote)),
+                    row.get('published_at') or '', row.get('relevance_score', 0))
+
+        ranked = sorted(candidates, key=priority, reverse=True)
+        buckets = {name: [row for row in ranked if name in row['target_nodes']] for name in targets}
+    else:
+        buckets = {lane: [row for row in candidates if lane in row.get('chain_facets', [])]
+                   for lane in ('约束', '基础', '评价', '上游', '中游', '下游')}
     def key(row):
         return row.get('id') or row['quote']
     def accept(row):
@@ -309,7 +348,8 @@ def _balanced_chain_rows(candidates, limit, char_limit=None):
     return selected
 
 
-def select_source_paragraphs(text, topic, *, limit=None, mode='draft', source_title=''):
+def select_source_paragraphs(text, topic, *, limit=None, mode='draft', source_title='',
+                             node_targets=(), city=''):
     """Relevant whole source paragraphs; never split a sentence to fit.
 
     A long, unsegmented page yields no quote instead of a misleading fragment.
@@ -321,8 +361,13 @@ def select_source_paragraphs(text, topic, *, limit=None, mode='draft', source_ti
         return []
     limit = (MAX_CHAIN_QUOTES_PER_URL if mode == 'chain' else 3) if limit is None else limit
     terms = topic_terms(topic)
-    from .topic_chain import research_facets
+    from .topic_chain import _CHIP_TOPIC, _node_source_supports, research_facets
+    from .chain_node_research import _matches
     facets = research_facets(topic) if mode == 'chain' else {}
+    chip = bool(facets and _CHIP_TOPIC.search(topic))
+    targets = {name: _clean(name) for name in _public_nodes(node_targets)} if node_targets and mode == 'chain' else {}
+    if node_targets and mode == 'chain' and not targets:
+        return []
     title_matches = ([term for term in terms if term.casefold() in source_title.casefold()]
                      if mode == 'chain' and isinstance(source_title, str) else [])
     own_context = {word for word in _INDUSTRY_CONTEXT_TERMS
@@ -339,25 +384,35 @@ def select_source_paragraphs(text, topic, *, limit=None, mode='draft', source_ti
         lines = block.splitlines() if len(block) > max_chars else [block]
         for paragraph in lines:
             paragraph = paragraph.strip()
-            minimum = 20 if energy_topic_branches(topic) and _RESEARCH_CONSTRAINT.search(paragraph) else 35
+            minimum = 20 if targets or energy_topic_branches(topic) and _RESEARCH_CONSTRAINT.search(paragraph) else 35
             if not minimum <= len(paragraph) <= max_chars or paragraph in seen:
+                continue
+            # The same exact-product and industry boundary used for final
+            # attachment applies here, before the per-URL excerpt limit.
+            normalized = _clean(paragraph) if targets else ''
+            targeted = [name for name, term in targets.items() if term in normalized
+                        and _matches({'quote': paragraph}, name, topic)]
+            if targets and not targeted:
                 continue
             matches = [term for term in terms if term.casefold() in paragraph.casefold()]
             branch_ids, roles = _research_tags(paragraph, topic, source_title)
             if energy_topic_branches(topic) and not branch_ids:
                 continue
-            facet_matches = {lane: [term for term in vocabulary if term.casefold() in paragraph.casefold()]
+            facet_matches = {lane: [term for term in vocabulary if term.casefold() in paragraph.casefold()
+                                   and (not chip or _node_source_supports(term, paragraph, topic))]
                              for lane, vocabulary in facets.items()}
             assessment = mode == 'chain' and bool(_CHAIN_ASSESSMENT.search(paragraph))
             foreign_context = any(word in paragraph and word not in own_context
                                   for word in _INDUSTRY_CONTEXT_TERMS)
             from_title = assessment and bool(title_matches) and not foreign_context
-            if not matches and not any(facet_matches.values()) and not from_title and not branch_ids:
+            if not targeted and not matches and not any(facet_matches.values()) and not from_title and not branch_ids:
                 continue
             seen.add(paragraph)
             candidate = {'quote': paragraph, 'match_terms': matches,
                          'relevance_score': sum(min(8, len(t)) for t in matches),
                          'research_branches': branch_ids, 'research_roles': roles}
+            if targeted:
+                candidate['target_nodes'] = targeted
             if branch_ids and not any(pattern.search(paragraph) for _, _, pattern in energy_topic_branches(topic)):
                 candidate['topic_context'] = 'source_title'
             if facets:
@@ -376,7 +431,7 @@ def select_source_paragraphs(text, topic, *, limit=None, mode='draft', source_ti
     if facets:
         # Select whole paragraphs across all four roles before repeated high
         # keyword-score passages can consume one page's entire allowance.
-        return _balanced_chain_rows(candidates, limit)
+        return _balanced_chain_rows(candidates, limit, targets=targets, city=city)
     # Per-document balance prevents a long introduction from taking every
     # slot before its later constraint or policy direction can be selected.
     identified = [dict(row, id=str(index)) for index, row in enumerate(candidates)]
@@ -398,7 +453,11 @@ def research_topic(city, topic, *, mode='draft', questions=(), basis=(), provide
               'errors': [], 'city': city, 'topic': topic, 'mode': mode,
               'automatic_research': False, 'automatic_cross_check': False}
     try:
+        if node_targets:
+            node_targets = tuple(node_targets)
         queries = node_search_plan(city, topic, node_targets) if node_targets else search_plan(city, topic, mode)
+        if not queries:
+            raise ValueError('invalid_public_node')
         live = copy.copy(provider) if provider is not None else providers.OpenAIResearchProvider.from_env(configured_environment(os.environ))
         if not live.enabled:
             raise ValueError('research_disabled')
@@ -491,8 +550,8 @@ def research_topic(city, topic, *, mode='draft', questions=(), basis=(), provide
                 if len(fulltext) > MAX_FULLTEXT_CHARS:
                     continue
                 source_title = _document_title(item.get('title', ''), source_article_body(fulltext))
-                paragraphs = select_source_paragraphs(fulltext, topic, limit=per_url_limit,
-                                                      mode=mode, source_title=source_title)
+                paragraphs = select_source_paragraphs(fulltext, topic, limit=per_url_limit, mode=mode,
+                                                      source_title=source_title, node_targets=node_targets, city=city)
                 canonical = contract.canonical_url(url)
                 if not paragraphs:
                     if len(output['candidates']) < MAX_SOURCES:
@@ -530,7 +589,8 @@ def research_topic(city, topic, *, mode='draft', questions=(), basis=(), provide
         closed.set()
         executor.shutdown(wait=False, cancel_futures=True)
     if mode == 'chain':
-        evidence = _balanced_chain_rows(evidence, source_limit, MAX_CHAIN_EVIDENCE_CHARS)
+        evidence = _balanced_chain_rows(evidence, source_limit, MAX_CHAIN_EVIDENCE_CHARS,
+                                        targets=_public_nodes(node_targets), city=city)
     else:
         evidence = _balanced_report_rows(evidence, source_limit, topic)
     used_sources = {entry['source_id'] for entry in evidence}

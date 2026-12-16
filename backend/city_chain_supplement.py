@@ -1,7 +1,19 @@
 """Supplement a mandatory city package without replacing its originals."""
 import copy
 
+from .chain_assessment import _DEICTIC, _aliases, _scope
 from .topic_chain import chain_source_catalog
+
+
+def passage_scope(quote, city, title=''):
+    """An association for this passage, never proof of local activity."""
+    aliases = _aliases(city)
+    if (any(alias in quote for alias in aliases)
+            or (_DEICTIC.search(quote) and isinstance(title, str)
+                and any(alias in title for alias in aliases)
+                and _scope(quote, {'title': title, 'quote': quote}, city)[0] == 'local')):
+        return 'city_related'
+    return 'industry_background'
 
 
 def supplement_city_chain(base, extra, context):
@@ -12,7 +24,6 @@ def supplement_city_chain(base, extra, context):
     catalog=chain_source_catalog(extra,context,limit=96)
     existing={row['id'] for row in merged.get('evidence',[])}
     added=0
-    city=context['city'].removesuffix('市')
     for row in extra.get('evidence',[]):
         if row.get('id') not in catalog or row['id'] in existing:
             continue
@@ -22,8 +33,8 @@ def supplement_city_chain(base, extra, context):
             continue
         if len(merged['evidence'])>=192:
             break
-        scope='city_related' if city in row['quote'] else 'industry_background'
-        merged['sources'].setdefault(sid,dict(copy.deepcopy(source),source_scope=scope))
+        scope=catalog[row['id']]['source_scope']
+        merged['sources'].setdefault(sid,copy.deepcopy(source))
         merged['evidence'].append(dict(copy.deepcopy(row),source_scope=scope))
         existing.add(row['id']);added+=1
     merged['queries']=list(dict.fromkeys(base.get('queries',[])+extra.get('queries',[])))

@@ -236,14 +236,20 @@ def serve_topic_chain(handler, body, *, complete, audit, research=research_topic
             # turn into a weak rating or discard a valid source-bound diagram.
             assessment_result = {'assessment': unavailable_assessment(context),
                                  'node_assessments': {}, 'sources': []}
-        from .chain_node_research import select_node_targets, merge_node_research
+        from .chain_node_research import (MAX_MERGED_EVIDENCE, select_node_targets, merge_node_research,
+                                          city_targets, validated_supplement, annotate_research)
         # Search missing comparisons, not every already-supported node. Leave
         # most of the request window for the actual comparison and review.
-        targets = select_node_targets(result, assessment_result, limit=12, include_supported=False)
-        batches = ([targets[i:i+6] for i in range(0, len(targets), 6)]
-                   if package_loader is None and has_lanes else [])
+        if package_loader is not None:
+            targets = city_targets(result, assessment_result, findings, context) if has_lanes else []
+        else:
+            targets = select_node_targets(result, assessment_result, limit=12, include_supported=False)
+        batches = [targets[i:i+6] for i in range(0, len(targets), 6)] if has_lanes else []
+        # Give the city-package path its own 40 s window after classification.
+        # Keep the last 75 s of model-start budget for analysis and review.
+        search_deadline = min(280, clock() - started + 40) if package_loader is not None else 140
         for batch_index, batch in enumerate(batches):
-            budget = min(20, max(0, 140 - (clock() - started)))
+            budget = min(20, max(0, search_deadline - (clock() - started)))
             if budget < 5:
                 remaining = [node for pending in batches[batch_index:] for node in pending]
                 findings = merge_node_research(findings, {
@@ -251,11 +257,20 @@ def serve_topic_chain(handler, body, *, complete, audit, research=research_topic
                     'errors': [{'code': 'node_research_budget_exhausted',
                                 'message': '补查时间预算已用尽，剩余环节尚未完成检索。'}]}, remaining)
                 break
-            event('research.status', stage='node_research', message=f'正在核验实际供给与约束：第{batch_index+1}/{len(batches)}组')
+            event('research.status', stage='node_research', message=f'正在查找本地企业、产线和交付记录 · 第 {batch_index+1}/{len(batches)} 组')
             try:
                 extra = research(context['city'], topic, mode='chain',
-                                 node_targets=[node['name'] for node in batch], deadline_seconds=budget,
+                                 node_targets=[{'name': t['name'], 'public_company': t['public_company']}
+                                               if t.get('public_company') else t['name'] for t in batch],
+                                 deadline_seconds=budget,
                                  progress=lambda progress: event('research.status', **progress))
+                if package_loader is not None:
+                    extra = validated_supplement(extra, findings, context, batch)
+                    # Preserve room for every batch, including the last lane.
+                    room = MAX_MERGED_EVIDENCE - len(findings.get('evidence', []))
+                    allowance = max(0, room // (len(batches) - batch_index))
+                    findings = merge_node_research(findings, extra, batch, max_new=allowance)
+                    continue
                 findings = merge_node_research(findings, extra, batch)
                 # Supplemental originals can fill a previously empty lane.
                 # Reuse the strict literal fallback; do not fabricate nodes
@@ -285,6 +300,8 @@ def serve_topic_chain(handler, body, *, complete, audit, research=research_topic
         # nodes when all three lanes were already populated.
         from .chain_facts import attach_source_statements
         attach_source_statements(result, findings, context)
+        if package_loader is not None:
+            annotate_research(result, findings)
         # Grade the final node set once, including late local counterevidence.
         node_analysis = {}
         if has_lanes:

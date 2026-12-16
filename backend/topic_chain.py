@@ -156,10 +156,22 @@ def taxonomy_for_topic(topic):
     return selected
 
 
+_CHIP_TOPIC = re.compile(r'半导体|集成电路|电子材料')
+
+
 def research_facets(topic):
     """A copy of public vocabulary for chain-specific paragraph coverage."""
     taxonomy = taxonomy_for_topic(topic)
     if taxonomy['id'] == 'unclassified-v1':
+        # Search terms only. The role of e.g. a substrate depends on the
+        # material or device being studied, not the lane of its search query.
+        if _CHIP_TOPIC.search(topic or ''):
+            return {
+                '上游': ('高纯硅', '高纯石英砂', '碳化硅粉体', '电子特气', '薄膜前驱体', '硅微粉', '电子化学品'),
+                '中游': ('碳化硅衬底', '硅片', '溅射靶材', '光刻胶', '封装材料', '电子级粘合剂',
+                         '电子胶', '砷化镓', '磷化铟', '外延片', '氮化镓', '抛光液', '掩膜版', '晶体衬底'),
+                '下游': ('晶圆制造', '芯片制造', '封装测试', '先进封装', '功率器件', '物理气相沉积'),
+            }
         return {'上游': ('原材料', '零部件', '传感器', '控制器', '关键部件'),
                 '中游': ('制造', '装备', '设备', '生产', '集成'),
                 '下游': ('应用', '服务', '运营', '检测', '救援', '交付')}
@@ -187,6 +199,8 @@ def classify_node(name, topic):
 
 def chain_source_catalog(research, context=None, *, limit=MAX_SOURCES):
     """Require exact quote, URL and content-hash binding to fetched archive."""
+    from .city_chain_supplement import passage_scope
+
     if not isinstance(research, dict):
         return {}
     if context and any(research.get(key) != context.get(key) for key in ('city', 'topic')):
@@ -232,7 +246,10 @@ def chain_source_catalog(research, context=None, *, limit=MAX_SOURCES):
             continue
         origin_quotes.add(origin_quote)
         result[sid] = {key: source.get(key, '') for key in ('title', 'published_at', 'retrieved_at', 'origin_id', 'publisher_id', 'source_type',
-                        'archived', 'archive_retrieved_at', 'fulltext_scope', 'pdf_page', 'website_attestation', 'source_scope')}
+                        'archived', 'archive_retrieved_at', 'fulltext_scope', 'pdf_page', 'website_attestation')}
+        # The same document may cover several regions. Recompute after archive
+        # validation so neither the first passage nor a stale row sets scope.
+        result[sid]['source_scope'] = passage_scope(quote, research.get('city'), source.get('title'))
         result[sid].update(id=sid, source_id=source_id, url=url, quote=quote, retrieval='fetched',
                            fulltext_sha256=source['fulltext_sha256'], verification_status='unverified')
         if len(result) >= min(192, max(1, limit)):
@@ -342,7 +359,6 @@ def _topic_supports(name, quote, topic):
 
 
 _DOCUMENT_NAME = re.compile(r'(?:信息表|登记表|调查表|申请表|填报表|供需表|供应表|需求表|回执|模板|表格|名单|名录)$')
-_CHIP_TOPIC = re.compile(r'半导体|集成电路|电子材料')
 _CHIP_CONTEXT = re.compile(
     r'半导体|集成电路|芯片|晶圆|硅片|硅材料|硅微粉|碳化硅|砷化镓|磷化铟|光刻|掩膜|'
     r'电子级|电子材料|电子化学|电子特气|电子胶|先进封装|封装材料|溅射靶材|外延片|物理气相沉积|'
@@ -354,7 +370,14 @@ def _node_source_supports(name, quote, topic):
     """Use the same product/industry boundary for selection and later attachment."""
     if not _topic_supports(name, quote, topic):
         return False
-    if not _CHIP_TOPIC.search(topic or '') or _CHIP_CONTEXT.search(name):
+    if not _CHIP_TOPIC.search(topic or ''):
+        return True
+    if '硅片' in name and re.search(r'光伏|太阳能', quote):
+        # Do not attach a photovoltaic wafer business merely because the
+        # same issuer discusses chips in a different clause.
+        return any(name in clause and re.search(r'半导体|集成电路|芯片|晶圆|电子级', clause)
+                   for clause in re.split(r'[。！？!?；;，,、\n]|另有|同时|此外|兼营', quote))
+    if _CHIP_CONTEXT.search(name):
         return True
     # A multi-business disclosure can list unrelated services in the same
     # paragraph. Keep a shared noun only where its use in this field is clear.

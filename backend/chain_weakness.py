@@ -556,10 +556,18 @@ def build_weakness(context, research, chain_result, assessment_result, complete)
     available = chain_source_catalog(research, context, limit=192)
     retained = {sid for group in chain_result.get('chain', []) for node in group.get('nodes', [])
                 for sid in node.get('evidence_ids', [])}
+    # New local activity or counterevidence may be outside the original
+    # selection. Include it in the comparison, not only in the source drawer.
+    attached = [n for group in chain_result.get('chain', []) for n in group.get('nodes', [])]
+    related = {s['id'] for n in attached for s in n.get('sources', [])
+               if s.get('id') and s.get('source_scope') == 'city_related'}
+    cited = {sid for n in attached for sid in (n.get('development_analysis') or {}).get('evidence_ids', [])}
+
     def priority(item):
         sid, source = item
         text = source['quote']
-        return (sid not in retained, -bool(_ACTUAL.search(text) and not _FUTURE.search(text)),
+        return (sid not in related, sid not in cited, sid not in retained,
+                -bool(_ACTUAL.search(text) and not _FUTURE.search(text)),
                 -sum(name in text for name in names.values()))
     catalog = dict(sorted(available.items(), key=priority)[:96])
     from .public_research import _companion_index, _city_terms
