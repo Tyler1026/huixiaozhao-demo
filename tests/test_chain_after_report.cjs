@@ -125,8 +125,10 @@ test('account, report version or material changes before cloud acknowledgment ca
 
 test('late graph results cannot overwrite a newer same-topic job or clear its progress',async()=>{
   const e=environment(),{c,state}=e,first=gate(),second=gate();
+  state.phaseByTopic[topic]=2; // The earlier request is for a saved full report.
   e.setModelGate(first);
   const previous=c.requestChainGeneration();await turn();
+  state.phaseByTopic[topic]=1; // A new confirmed draft supersedes that report.
   e.setModelGate(second);
   await c.triggerReport(2);await turn();
   assert.equal(e.events.models,2);

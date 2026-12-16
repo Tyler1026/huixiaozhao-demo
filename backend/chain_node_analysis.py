@@ -3,6 +3,7 @@ import json
 import re
 
 from .chain_assessment import _aliases, _CONDITIONAL, _DEICTIC, _node_planned, _scope, _UNCERTAIN
+from .chain_stage_guard import invalid_stage
 from .claim_support import premise_error
 from .topic_chain import _NEGATED
 
@@ -33,7 +34,8 @@ def _stage_source(source, name, city):
     # The subject must stand alone. A local buyer mentioning a supplier's
     # product or another firm's factory does not identify local production.
     subject = (r'(?:^|(?<=[。；;\n]))[ \t]*(?:位于|在)?(?:' + places + r'|本地|本市|本区)'
-               r'(?:(?:某|当地|本地|[甲乙丙丁A-Z])?(?:工厂|厂|基地|生产基地|产线|企业|公司|项目))?'
+               r'(?:(?:(?!采购|购入|考察|参观|披露|代理|经销|销售|转述|介绍|委托|进口|外购|收购)'
+               r'[\u3400-\u9fffA-Za-z0-9]){0,24}?(?:工厂|厂|基地|生产基地|产线|企业|公司|项目))?'
                r'(?:的)?' + re.escape(name) + r'(?:项目|生产线|产线)?')
     joined = re.sub('(' + subject + ')' + _BARE_STAGE, r'\1', quote)
     return source if joined == quote else dict(source, quote=joined)
@@ -60,6 +62,7 @@ def _stage_supported(grade, sources, name, city):
         source = _stage_source(source, name, city)
         for clause in _local_clauses(source, name, city):
             if (not _STAGE[grade].search(clause) or _NEGATED.search(clause)
+                    or invalid_stage(clause, name, city, source['quote'], grade)
                     or _UNCERTAIN.search(clause) or _CONDITIONAL.search(clause)
                     or re.search(r'尚无|未能|未量产|未交付|未投运|未开工|未研发|未进行|注册|总部|参观|考察|建成后|投产后|'
                                  r'采购的|购入的|外购的|进口的|拟采购|若|假定|尚待|有望', clause)):
@@ -68,8 +71,42 @@ def _stage_supported(grade, sources, name, city):
                 continue
             if grade == 'A' and (_DELIVERY_RISK.search(clause) or re.search(
                     r'试验|试制|研发|中试|送样|验证阶段|可行性|筹备|订单|合同|延期|尚待|无生产|未生产|'
-                    r'(?:投产|运行|交付|量产|生产|供货)(?:条件|能力|计划|目标|进度|要求|需求|准备)', clause)):
+                    r'停产|停运', clause)):
                 continue
+            return True
+    return False
+
+
+_AS_OF = re.compile(r'^(?:截至|截止到?)[0-9年月日底末./-]+'
+                    r'(?:(?:公司|本公司|你公司)?(?:披露|发布|公布)(?:[0-9]{4}年)?'
+                    r'(?:第?[一二三四1234]季(?:度)?报(?:告)?|半年报|年报)时)?[，,]?')
+_CONTRACT = re.compile(r'合同|订单|约定.{0,20}交付')
+_PROGRESS = re.compile(r'^(?:(?:该|上述|前述|该笔|本)(?:合同|订单))?'
+                       r'(?:已|目前|累计|实际)?(?:仅完成交付|交付进度仅|未按期交付|履约风险|'
+                       r'存在履约风险|交付延期|延期交付|交付受阻|违约|交付计划)')
+
+
+def _linked_progress(sentence, following, name):
+    """Bind an adjacent update only to the immediately preceding agreement."""
+    if not _CONTRACT.search(sentence) or re.search(
+            r'(?:另|其他|其它).{0,12}(?:合同|订单)', sentence.rpartition(name)[2]):
+        return ''
+    progress = _AS_OF.sub('', following).lstrip()
+    if not _PROGRESS.match(progress):
+        return ''
+    return re.split(r'[，,]', progress, maxsplit=1)[0]
+
+
+def _has_risk(sentence, name):
+    # After a comma, an explicit new subject owns its own risk. A bare
+    # progress predicate can instead continue the product or agreement.
+    seen = False
+    for part in re.split(r'[，,]', sentence):
+        if name in part:
+            seen = True
+        elif re.search(r'另|其他|其它|(?<!该)(?:企业|公司|工厂|厂家|厂商)', part):
+            seen = False
+        if seen and _DELIVERY_RISK.search(part) and not _RISK_DENIED.search(part):
             return True
     return False
 
@@ -87,10 +124,8 @@ def _priority(source, name, city):
         # Keep an immediately following progress statement, but do not attach
         # a different company's risk elsewhere in the same archived passage.
         following = sentences[index+1].strip() if index+1 < len(sentences) else ''
-        if re.match(r'(?:截至[\d年月日底]+[，,]?)?(?:仅完成交付|交付进度仅|未按期交付|履约风险|该合同|该订单|该公司)', following):
-            sentence += '，' + following
-        if any(_DELIVERY_RISK.search(part) and not _RISK_DENIED.search(part)
-               for part in re.split(r'[，,]', sentence)):
+        sentence += '，' + _linked_progress(sentence, following, name)
+        if _has_risk(sentence, name):
             return True, True
     return local, False
 
@@ -101,6 +136,26 @@ def _offer_order(source, name, city):
     local, risk = _priority(source, name, city)
     operating = local and _stage_supported('A', [source], name, city)
     return local, risk, operating, str(source.get('published_at') or '')
+
+
+_ASSERTED = {
+    'A': re.compile(r'(?:已(?:经)?|正在|正式)(?:实现|正式|全面|开始|进入|批量)*'
+                    r'(?:投产|投运|量产|批产|生产(?!线)|运行|运营|交付|供货)'),
+    'B': re.compile(r'(?:已(?:经)?|正在)(?:正式|开始)?(?:开工|建设)'),
+    'C': re.compile(r'(?:已(?:经)?|正在)(?:进入|开始|开展)?(?:中试|试制|研发|送样)'),
+}
+
+
+def _unsupported_claim(value, grade, cited, name, city):
+    # A cautious grade must not carry a stronger claim through its free text.
+    for part in re.split(r'[，,。；;！？!?\n]', value):
+        if re.search(r'是否|尚待|待核实|不能证明|不足以|无法确认|不代表|未确认', part):
+            continue
+        for stage, asserted in _ASSERTED.items():
+            if (stage != grade and asserted.search(part) and not invalid_stage(part, name, city, '', stage)
+                    and not _stage_supported(stage, cited, name, city)):
+                return True
+    return False
 
 
 def _review(node, row, offered, city):
@@ -134,7 +189,8 @@ def _review(node, row, offered, city):
     if not _stage_supported(grade, cited, name, city):
         return
     normalized = [_stage_source(s, name, city) for s in cited]
-    if any(premise_error(value, normalized, city=city) for value in (reason, action)):
+    if any(_unsupported_claim(value, grade, cited, name, city)
+           or premise_error(value, normalized, city=city) for value in (reason, action)):
         return
     result.update(grade=grade, label=LABELS[grade], confidence='low' if grade == 'P' else 'medium',
                   evidence_state='local_lead' if grade == 'P' else 'supported', reason=reason, action=action)

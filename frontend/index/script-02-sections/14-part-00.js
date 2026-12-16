@@ -113,7 +113,8 @@ function updateKbConvCount(){
 }
 
 function persist(){
-  if(!AUTH||_authState!=='ready')return;
+  var save={snapshot:null,record:null,localSaved:false};
+  if(!AUTH||_authState!=='ready')return save;
   // 兜底：把当前项目的 stage 同步到方向级 stageByTopic，保证方向进度独立且不丢失
   try{ var _cp=cur&&PROJECTS[cur]; if(_cp&&_cp.topic!=null&&_cp.stage!=null){ if(!_cp.stageByTopic)_cp.stageByTopic={}; _cp.stageByTopic[_cp.topic]=_cp.stage; } }catch(e){}
   try{
@@ -155,16 +156,18 @@ function persist(){
       syncTs:Date.now()
     };
     // 同时写入 localStorage（保证同账号任何设备刷新都读到最新快照）
-    try{ localStorage.setItem(LS_KEY, JSON.stringify(data)); }catch(_){}
+    try{ localStorage.setItem(LS_KEY, JSON.stringify(data)); save.localSaved=true; }catch(_){}
     try{ localStorage.setItem('hxz_uploads', JSON.stringify(_slimUploads())); }catch(_){}
     // Serialize the live snapshot even when browser storage is full.
-    workspaceSyncPrepare(_safeSyncSnapshot(data));
-    if(window._serverSyncLock)return;
+    save.snapshot=_safeSyncSnapshot(data);
+    save.record=workspaceSyncPrepare(save.snapshot);
+    if(window._serverSyncLock)return save;
     if(!window._syncTimer){window._syncTimer=setTimeout(function(){
       window._syncTimer=null;
       if(!window._serverSyncLock)workspaceSyncSend();
     },5000);}
   }catch(e){ console.warn('[persist] failed:',e.message); }
+  return save;
 }
 
 function restore(){

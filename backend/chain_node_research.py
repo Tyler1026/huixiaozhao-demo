@@ -35,7 +35,7 @@ def select_node_targets(chain, assessment, limit=6, include_supported=False):
     return selected
 
 
-_RISK = re.compile(r'延期|违约|履约风险|交付进度仅|未能交付|尚未投产|停产|终止|撤回|产能不足|供应中断')
+_RISK = re.compile(r'延期|违约|履约风险|交付进度仅|仅完成交付|交付计划.{0,8}不能完成|未能交付|尚未投产|停产|终止|撤回|产能不足|供应中断')
 _GENERIC = re.compile(r'^(?:(?:关键|重要|高端)?(?:原材料|材料|耗材|试剂|设备|装备)|终端应用|解决方案|中游|下游|上游)$')
 
 

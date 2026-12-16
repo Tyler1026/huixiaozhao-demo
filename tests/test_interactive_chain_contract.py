@@ -7,7 +7,21 @@ import test_interactive_evidence_boundary as boundary
 
 
 class InteractiveChainContractTests(unittest.TestCase):
-    setUp = boundary.StreamBoundaryTests.setUp
+    def setUp(self):
+        boundary.StreamBoundaryTests.setUp(self)
+        self._set_phase(2)  # Shared evidence fixtures start at the pre-confirmation draft.
+
+    def _set_phase(self, phase):
+        state = self.h.state()
+        state['REPORTSTATE']['a']['phaseByTopic']['液体火箭'] = phase
+        self.h.replace(state)
+
+    def test_draft_cannot_start_a_chain_map_even_with_confirmed_items(self):
+        self._set_phase(1)
+        status, text = self._request({'nodes': []})
+        self.assertEqual(status, 409)
+        self.assertEqual(json.loads(text)['error'], 'report_draft')
+        self.assertNotIn('chainByTopic', self.h.state()['REPORTSTATE']['a'])
 
     def _request(self, model, broken_archive=False):
         from unittest.mock import patch
