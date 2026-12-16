@@ -222,12 +222,13 @@ def node_search_plan(city, topic, node_targets):
     """Public server-selected node labels only; never private questionnaire text."""
     city = _public_label(city, 40)
     _public_label(topic, 100)
-    queries = []
+    # Share the batch deadline across products before scheduling follow-ups.
+    first_round, follow_ups = [], []
     for product, company in _public_nodes(node_targets).items():
         name = product.replace('/', ' ')
-        queries.append(f'{city} {name} 生产基地 企业 项目进展 投产 供应 采购需求')
-        queries.append(f'{company or city} {name} 年度报告 交付 履约风险 进口依赖 技术瓶颈')
-    return queries
+        first_round.append(f'{city} {name} 生产基地 企业 项目进展 投产 供应 采购需求')
+        follow_ups.append(f'{company or city} {name} 年度报告 交付 履约风险 进口依赖 技术瓶颈')
+    return first_round + follow_ups
 
 
 def _publisher(url):

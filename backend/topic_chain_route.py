@@ -20,6 +20,17 @@ from .topic_reports import TopicReportError
 from .topic_chain import TopicChainError, pending_chain_evidence
 
 
+def _reject_draft(state, key, topic):
+    """Legacy reports can lack a phase. An explicit draft cannot seed a map."""
+    report = (state.get('REPORTSTATE') or {}).get(key) or {}
+    phases = report.get('phaseByTopic')
+    phase = phases.get(topic) if isinstance(phases, dict) else None
+    if phase is None and report.get('topic') == topic:
+        phase = report.get('phase')
+    if phase in (1, '1'):
+        raise AuthError(409, 'report_draft', '当前方向仍是草稿，请确认待办事项并生成研判报告')
+
+
 def _keep_existing_chain(report, topic, identity, result):
     """A failed model retry must not replace a richer current saved graph."""
     has_lanes = any(group.get('nodes') for group in result.get('chain', []))
@@ -72,6 +83,7 @@ def serve_topic_chain(handler, body, *, complete, audit, research=research_topic
         key, topic = context['projectKey'], context['topic']
         if context['reportRequestId'] and body.get('reportRequestId') != context['reportRequestId']:
             raise AuthError(409, 'report_changed', '报告版本已更新，请刷新后重试')
+        _reject_draft(handler._scoped_state, key, topic)
         report_text = chain_report_text(handler._scoped_state, key, topic)
         if not isinstance(report_text, str) or not report_text.strip():
             raise AuthError(409, 'report_required', '请先生成当前方向的产业报告')
@@ -361,6 +373,7 @@ def serve_topic_chain(handler, body, *, complete, audit, research=research_topic
             authorize_project(key, live, principal)
             scoped = scoped_sync_view(live, principal)
             current = topic_report_context(body, scoped)
+            _reject_draft(scoped, key, topic)
             current_identity = chain_input_identity(scoped, key, topic)
             if chain_input_fingerprint(current, current_identity) != fingerprint:
                 raise AuthError(409, 'evidence_changed', '生成期间材料或报告已更新，旧图谱未保存，请重新生成')

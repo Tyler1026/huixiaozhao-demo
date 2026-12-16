@@ -16,10 +16,38 @@ from .chain_reasoning import (_parse, _clean_text, _premise, _enterprise_links,
                               _NUMBER, _PUBLICITY)
 from .topic_chain import chain_source_catalog, _node_source_supports, _topic_supports
 from .claim_support import premise_error
+from .chain_stage_guard import invalid_operation
 
 LEVELS = ('strong', 'mid', 'weak', 'unknown')
 DIMENSIONS = ('supply', 'dependency', 'maturity', 'coordination')
 SCOPES = ('local', 'local_enterprise', 'industry_shared')
+
+# Unknown proposals never go to the factual reviewer. Convert their suggestions
+# to document requests instead of publishing an unchecked model assertion.
+_MISSING_EVIDENCE = (
+    (r'厂址|产地|生产地点|生产基地|本地企业|生产主体', '生产主体和实际厂址'),
+    (r'交付|签收|履约|供货|供应记录', '供货、交付和签收记录'),
+    (r'产能|开工率|产量|产线|量产|投产|良率', '投产时间、实际产量和良率记录'),
+    (r'订单|需求|采购|客户|应用场景', '采购方、订单和实际用量'),
+    (r'认证|验证|规格|适配|测试|中试', '产品规格和验证记录'),
+    (r'进口|外购|替代|依赖|供应商', '供应商分布及采购来源'),
+    (r'比较|对标|基准|行业平均|市场份额', '同口径的供需比较数据'),
+)
+
+
+def _missing_requests(items):
+    if not isinstance(items, list):
+        return []
+    requests = {}
+    for item in items[:5]:
+        text = _clean_text(item, 140)
+        if text:
+            for pattern, label in _MISSING_EVIDENCE:
+                if re.search(pattern, text):
+                    requests[label] = None
+    return list(requests)[:5]
+
+
 _ACTUAL = re.compile(r'已|现有|目前|生产|制造|运行|运营|投运|投产|承制|发射|建成|并网|供货|交付|研制|试制|中试|首飞|在轨|组建|成立|工厂|车间|采用')
 _DELIVERY = re.compile(r'(?:已(?:经)?|正式|成功|实现|完成|目前|如今|现已|正在)[^，。；;]{0,15}(?:投产|投运|并网|运营|运行|交付|供货|量产|批产|批量生产|首飞|发射|在轨)|投产|投运|并网|落地运营|落地运行|批量生产|批量交付|承制')
 _DEPENDENCY = re.compile(r'依赖|进口|外购|受制|单一来源|国产化率|国产率|国产替代|境外.{0,12}(?:供货|供应)|供应商集中')
@@ -348,6 +376,13 @@ def _candidate(row, names, catalog, context):
     if level == 'strong':
         # A business portfolio or a project announcement cannot be green.
         support = local if scope == 'local' else actual if scope == 'local_enterprise' and links else []
+        # Both model proposals and automatic candidates pass this gate before
+        # review. A favourable review cannot override a contradicted premise.
+        name = names[row['node_id']]
+        if any(p['role'] == 'operation' and invalid_operation(
+                p['statement'], _literal_span(name, p['statement']) or name,
+                context.get('city'), p['quote']) for p in support):
+            return None
         direct = any(p['role'] == 'operation' and _DELIVERY.search(p['statement'])
                      and _mentions_node(names[row['node_id']], p) for p in support)
         facility = (dimension == 'maturity' and re.search(r'(?:产线|生产线|工厂)$', names[row['node_id']])
@@ -668,8 +703,7 @@ local_presence用于正式披露的注册/办公关联，subject为同一原段�
                 continue
             key = row.get('node_id')
             if isinstance(key, str) and key in names and row.get('level') == 'unknown':
-                missing = [x for x in row.get('missing', []) if _clean_text(x, 140)] if isinstance(row.get('missing'), list) else []
-                result['node_judgments'][key]['missing'] = missing[:5]
+                result['node_judgments'][key]['missing'] = _missing_requests(row.get('missing'))
                 result['node_judgments'][key]['evaluation_state'] = 'insufficient_evidence'
             if 'premise_ids' in row:
                 ids, against = row.get('premise_ids'), row.get('counter_evidence_ids', [])

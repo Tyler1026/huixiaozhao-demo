@@ -324,9 +324,10 @@ test('native identity cannot promote a newly generated unreviewed draft to a ful
 
 test('graph cache requires exact report and request provenance, and never rewrites the report text', () => {
   const {c} = environment();
-  vm.runInContext(['currentEvidenceChain', 'chainEvidenceMatches', 'chainSourceIdentity', 'chainSnapshotIdentity', 'alignChainToReport'].map(n=>declaration(n)).join('\n'), c);
+  vm.runInContext(['chainReportIsDraft', 'currentEvidenceChain', 'chainEvidenceMatches', 'chainSourceIdentity', 'chainSnapshotIdentity', 'alignChainToReport'].map(n=>declaration(n)).join('\n'), c);
   const rs = c.REPORTSTATE.p;
   rs.aiReportByTopic['核电配套'] = fullText;
+  rs.phaseByTopic['核电配套']=2;
   rs.chainByTopic = {'核电配套':[{seg:'上游',nodes:[]}]};
   assert.equal(c.currentEvidenceChain('核电配套'), null);
   rs.chainEvidenceByTopic = {'核电配套':{contract:'source-bound-chain-v2',scope:'current-topic-v2',topic:'核电配套',requestId:'request-1',reportText:fullText,inputFingerprint:'server-fingerprint',sourceIdentity:c.savedEvidenceIdentity('p','核电配套')}};
@@ -401,7 +402,8 @@ test('request replacement while streaming rejects writes to the new report', asy
 
 test('graph failure stays retryable and no embedded demo facts render',()=>{
  const {c}=environment();Object.assign(c,{_chainGenInFlight:{},reportTextForTopic:()=>fullText.repeat(2)});
- vm.runInContext(['currentEvidenceChain','chainGenerationStatusHtml','chainMapHtml','escapeChainText'].map(n=>declaration(n)).join('\n'),c);
+ vm.runInContext(['chainReportIsDraft','currentEvidenceChain','chainGenerationStatusHtml','chainMapHtml','escapeChainText'].map(n=>declaration(n)).join('\n'),c);
+ c.REPORTSTATE.p.phaseByTopic['核电配套']=2; // Failed graph belongs to a full report.
  c.REPORTSTATE.p.chainStatusByTopic={'核电配套':'failed'};
  const html=c.chainMapHtml(c.PROJECTS.p);assert.match(html,/重试生成图谱/);assert.doesNotMatch(html,/香菇|随州|本地优势|外省企业/);
 });

@@ -188,7 +188,6 @@
   background: #fff !important;
 }
 .chain-explorer .industry-chain-row {
-  display: block !important;
   min-width: 0;
   padding: 0 0 22px;
   border-bottom: 1px solid #edf1f6;
@@ -210,6 +209,7 @@
   line-height: 1.65;
 }
 .chain-explorer .chain-lane-heading :is(h3, h4, strong) {
+  white-space: nowrap;
   margin: 0;
   color: inherit;
   font: inherit;
@@ -447,8 +447,84 @@
 }
 
 /* Assessment cards keep the established evidence-based rating colors. */
+.chain-explorer .chain-explorer-assessment { container-type: inline-size; }
+.chain-explorer .chain-assessment-lane {
+  display: grid;
+  grid-template-columns: max-content minmax(0,1fr);
+  align-items: start;
+  gap: 16px;
+}
+.chain-explorer .chain-assessment-heading {
+  display: flex;
+  gap: 7px;
+  align-items: baseline;
+  margin: 0;
+  padding: 10px 0;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.5;
+  color: var(--chain-ink);
+  min-width: 70px;
+  writing-mode: horizontal-tb;
+  white-space: nowrap;
+  word-break: keep-all;
+}
+.chain-explorer .chain-assessment-heading small {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--chain-copy);
+}
 .chain-explorer[data-chain-mode="assessment"] .industry-chain-nodes {
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 238px), 1fr)) !important;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 238px), 1fr)) !important;
+}
+.chain-explorer .chain-history-context {
+  margin: 8px 24px;
+  color: var(--chain-copy);
+  font-size: 12px;
+}
+.chain-explorer .chain-check-label {
+  padding: 3px 9px;
+  border-radius: 5px;
+  color: #395874;
+  background: #eef3f8;
+  font-weight: 600;
+  font-size: 12px;
+}
+.chain-explorer .chain-unrated-label { align-self: center; color: var(--chain-copy); }
+.chain-explorer .chain-pending-action,
+.chain-explorer .chain-pending-gap {
+  margin: 8px 0;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--chain-ink);
+}
+.chain-explorer .chain-pending-gap { color: var(--chain-copy); }
+.chain-explorer .chain-classification {
+  margin-top: 8px;
+  font-size: 11px;
+  line-height: 1.7;
+  color: var(--chain-copy);
+}
+.chain-explorer .chain-classification summary { cursor: pointer; font-weight: 600; }
+@container (min-width: 740px) {
+  .chain-assessment-lane .industry-chain-node.judgment-unknown:only-child:has(.chain-pending-focus) {
+    display: grid;
+    grid-template-columns: 1fr 1.4fr;
+    column-gap: 24px;
+    align-items: start;
+  }
+  .chain-assessment-lane .judgment-unknown:only-child .chain-pending-focus {
+    grid-area: 1 / 2 / 4 / 3;
+    padding-left: 20px;
+    border-left: 1px solid var(--chain-line);
+  }
+  .chain-assessment-lane .judgment-unknown:only-child .chain-pending-focus > p:first-child { margin-top: 0; }
+  .chain-assessment-lane .judgment-unknown:only-child > details { grid-column: 1 / -1; }
+}
+@container (max-width: 470px) {
+  .chain-explorer .chain-assessment-lane { grid-template-columns: minmax(0,1fr); }
+  .chain-explorer .chain-assessment-heading { padding: 0; }
 }
 .chain-explorer[data-chain-mode="assessment"] .industry-chain-node {
   min-width: 0 !important;

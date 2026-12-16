@@ -40,9 +40,18 @@ class TargetedSearchTests(unittest.TestCase):
         queries = node_search_plan(CITY, TOPIC, targets + ['产品第' + str(n) for n in range(10)])
         self.assertEqual(len(queries), 12)
         self.assertTrue(queries[0].startswith(CITY + ' ' + SUBSTRATE))
-        self.assertIn(company, queries[1])
-        self.assertIn('履约风险', queries[1])
+        self.assertIn(company, queries[6])
+        self.assertIn('履约风险', queries[6])
         self.assertNotRegex(' '.join(queries), 'PRIVATE|解决方案|信息表|产品第4')
+
+    def test_first_round_covers_every_product_before_any_follow_up(self):
+        company = '湖州甲材料有限公司'
+        names = [SUBSTRATE, TARGET, '半导体精密零部件', '硅片', '电子特气', '磷化铟衬底（单晶片）']
+        targets = [{'name': SUBSTRATE, 'public_company': company}, *names[1:]]
+        first = [f'{CITY} {name} 生产基地 企业 项目进展 投产 供应 采购需求' for name in names]
+        second = [f'{company if name == SUBSTRATE else CITY} {name} 年度报告 交付 履约风险 进口依赖 技术瓶颈'
+                  for name in names]
+        self.assertEqual(node_search_plan(CITY, TOPIC, targets), first + second)
 
     def test_targeted_passage_can_match_a_product_absent_from_the_topic_vocabulary(self):
         quote = '湖州某厂的电子级清洗剂正在送样，尚未通过量产验证。'

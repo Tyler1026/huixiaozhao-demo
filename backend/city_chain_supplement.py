@@ -23,7 +23,7 @@ def supplement_city_chain(base, extra, context):
         return merged
     catalog=chain_source_catalog(extra,context,limit=96)
     existing={row['id'] for row in merged.get('evidence',[])}
-    added=0
+    added=[]
     for row in extra.get('evidence',[]):
         if row.get('id') not in catalog or row['id'] in existing:
             continue
@@ -36,8 +36,12 @@ def supplement_city_chain(base, extra, context):
         scope=catalog[row['id']]['source_scope']
         merged['sources'].setdefault(sid,copy.deepcopy(source))
         merged['evidence'].append(dict(copy.deepcopy(row),source_scope=scope))
-        existing.add(row['id']);added+=1
+        existing.add(row['id'])
+        added.append(row['id'])
+    # An internal selection hint only. Keep the original archive order and
+    # require normal quote/hash validation again when building the catalogue.
+    merged['_chain_supplement_ids']=added
     merged['queries']=list(dict.fromkeys(base.get('queries',[])+extra.get('queries',[])))
-    merged['onlineSupplement']={'status':extra.get('status','unavailable'),'added':added,
+    merged['onlineSupplement']={'status':extra.get('status','unavailable'),'added':len(added),
                                 'errors':copy.deepcopy(extra.get('errors',[]))}
     return merged

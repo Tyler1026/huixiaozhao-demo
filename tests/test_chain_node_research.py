@@ -23,7 +23,7 @@ class NodeResearchTests(unittest.TestCase):
         queries = node_search_plan('闵行区', '生物医药', ['过滤膜', '过滤膜'] + ['项目'+str(i) for i in range(10)])
         self.assertEqual(len(queries), 12)
         self.assertTrue(queries[0].startswith('闵行区 过滤膜'))
-        self.assertIn('进口依赖', queries[1])
+        self.assertIn('进口依赖', queries[6])
         with self.assertRaises(ValueError):
             node_search_plan('闵行区/SECRET', '生物医药', ['过滤膜'])
 
