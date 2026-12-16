@@ -1128,6 +1128,25 @@ body.ops-mode .ops-v3 .ops-ui-report-row .r-main small{white-space:normal;overfl
 .industry-submitted-demand h3 { margin:8px 0 14px; color:#2c506c; font-size:18px; }
 .industry-submitted-demand h4 { margin:20px 0 5px; color:#47677e; font-size:13px; }
 .industry-submitted-demand p { white-space:pre-wrap; overflow-wrap:anywhere; }
+
+/* A reported stage and a reviewed constraint can coexist on the same node. */
+.chain-stage-line {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 3px 8px;
+  margin-top: 9px;
+  font-size: 11px;
+  line-height: 1.65;
+  color: #385873;
+}
+.chain-stage-line strong { font-weight: 600; }
+.chain-stage-label, .chain-stage-progress { color: #60768a; }
+.chain-stage-progress { display: block; font-size: 10px; margin-top: 3px; }
+.chain-risk-flag { background: #fff3e3; color: #87500c; padding: 1px 6px; border-radius: 4px; }
+.chain-stage-copy { display: block; margin-top: 5px; font-size: 12px; line-height: 1.7; color: #455f76; overflow-wrap: anywhere; }
+.chain-layout-node .chain-stage-copy { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 11px; }
+.chain-research-summary { color: #375c7b; font-weight: 500; }
 /*
  * 慧小招 · 青序管理端
  * Loaded after the operational styles. Layout hooks and business states remain intact.
@@ -9327,12 +9346,44 @@ function chainLayoutExcerpt(text,name){
   var left=Math.max(0,start-16),right=Math.min(text.length,Math.max(left+96,end+28));
   return (left?'…':'')+text.slice(left,right)+(right<text.length?'…':'');
 }
+function chainStageHtml(node,info,detail){
+  var d=node.development_analysis;
+  if(!d)return '';
+  var state=d.evidence_state,grade={A:'已有运行支撑',B:'培育推进',C:'验证探索'}[d.grade];
+  var bound=Array.isArray(d.evidence_ids)&&d.evidence_ids.length&&d.evidence_ids.every(function(id){
+    return info.rows.some(function(row){return row.id===id&&chainLayoutContains(row.quote,node.name);});
+  });
+  var supported=state==='supported'&&d.status==='analyzed'&&bound&&typeof grade==='string';
+  var label=supported?grade:({industry_background:'仅有行业背景',local_lead:'本地线索待核',incomplete:'阶段分析未完成',
+    review_failed:'阶段核验未通过',missing:'缺少原文',supported:'阶段依据待核'}[state]);
+  if(typeof label!=='string')label=d.status==='incomplete'?'阶段分析未完成':'历史阶段待核';
+  var progress={existing:'沿用已有依据',not_targeted:'暂缺可检索的具体产品',deferred:'未开展专项补查',ready:'专项补查完成',pending:'专项补查不完整',
+    partial:'专项补查不完整',unavailable:'专项补查未完成',failed:'专项补查未完成',scope_mismatch:'补查范围不符'}[node.research_status];
+  var risk=d.delivery_risk===true&&info.count>0;
+  var html='<span class="chain-stage-line"><span class="chain-stage-label">'+(supported?'暂定阶段':'证据状态')+'</span><strong>'+label+'</strong>'+
+    (risk?'<span class="chain-risk-flag">履约风险待核</span>':'')+'</span>';
+  if(detail)html+='<span class="chain-stage-line"><span class="chain-stage-label">薄弱评价</span><strong>'+info.ratingLabel+'</strong></span>';
+  if(typeof progress==='string')html+='<span class="chain-stage-progress">'+progress+'</span>';
+  if(!state){
+    if(detail)html+='<p>这是历史图谱，以下暂定阶段及建议尚未按新规则复核。</p>'+
+      (typeof grade==='string'?'<p>原暂定阶段 · '+grade+'</p>':'');
+    else return html;
+  }
+  if(state==='supported'&&!supported)return html;
+  if(d.reason&&(detail||supported||state==='local_lead'))html+='<span class="chain-stage-copy">'+escapeChainText(d.reason)+'</span>';
+  if(d.action&&(detail||supported||state==='local_lead'))html+='<span class="chain-stage-copy">建议核查 · '+escapeChainText(d.action)+'</span>';
+  return html;
+}
 function chainLayoutNodeHtml(node,index){
   if(!chainLayoutText(node.name))return '';
-  var info=chainLayoutInfo(node),excerpt=chainLayoutExcerpt(info.excerpt,node.name);
+  var info=chainLayoutInfo(node),development=node.development_analysis;
+  var selected=development&&Array.isArray(development.evidence_ids)&&info.rows.find(function(row){
+    return development.evidence_ids.indexOf(row.id)>=0&&chainLayoutContains(row.quote,node.name);
+  });
+  var excerpt=chainLayoutExcerpt(selected?selected.quote:info.excerpt,node.name);
   return '<button type="button" class="chain-layout-node'+(info.assessed?'':' is-sparse')+'" data-chain-rating="'+info.ratingLevel+'" onclick="openChainLayoutNode(this,'+index+')" aria-haspopup="dialog" aria-expanded="false" aria-label="查看'+escapeChainText(node.name)+'的依据，薄弱评价：'+info.ratingLabel+'">'+
     '<span class="chain-layout-node-heading"><span class="chain-layout-node-name">'+escapeChainText(node.name)+'</span><span class="chain-layout-rating">'+info.ratingLabel+'</span></span>'+
-    chainNodeEvidenceHtml(node)+
+    chainStageHtml(node,info,false)+chainNodeEvidenceHtml(node)+
     (info.companies.length?'<span class="chain-layout-entity">关联企业：'+info.companies.map(escapeChainText).join('、')+'</span>':'')+
     (excerpt?'<span class="chain-layout-node-summary"><span class="chain-layout-quote-label">'+(excerpt===info.excerpt?'原文':'原文节选')+'</span>'+escapeChainText(excerpt)+'</span>':'')+
     '<span class="chain-layout-fact-meta"><span>'+escapeChainText(info.scope)+'</span>'+(info.date?'<span>资料日期 '+escapeChainText(info.date)+'</span>':'')+'</span>'+
@@ -9353,7 +9404,7 @@ function chainLayoutDetailHtml(node,index){
   var incomplete=info.original.filter(function(row){return !row.urls.length||!chainLayoutText(row.quote);});
   return '<template data-chain-detail="'+index+'"><div class="chain-detail-eyebrow">环节与依据</div><h3>'+escapeChainText(node.name)+'</h3>'+
     (info.companies.length?'<p class="chain-layout-entity">关联企业：'+info.companies.map(escapeChainText).join('、')+'</p>':'')+
-    '<div class="chain-detail-status">'+info.label+' · '+escapeChainText(info.scope)+'</div>'+chainNodeEvidenceHtml(node)+'<p>'+description+'</p><p class="chain-layout-source-meta">'+info.rawLabel+(Array.isArray(node.qualifiers)&&node.qualifiers.length?'；原文限定：'+node.qualifiers.map(escapeChainText).join('、'):'')+'</p>'+
+    chainStageHtml(node,info,true)+'<div class="chain-detail-status">'+info.label+' · '+escapeChainText(info.scope)+'</div>'+chainNodeEvidenceHtml(node)+'<p>'+description+'</p><p class="chain-layout-source-meta">'+info.rawLabel+(Array.isArray(node.qualifiers)&&node.qualifiers.length?'；原文限定：'+node.qualifiers.map(escapeChainText).join('、'):'')+'</p>'+
     '<section class="chain-layout-originals"><h4>原文与来源</h4>'+(info.rows.length?info.rows.map(chainLayoutSourceHtml).join(''):'<p>尚无同时包含有效链接和原句的来源，不能据此判断产业缺失。</p>')+'</section>'+
     (incomplete.length?'<details class="chain-layout-incomplete"><summary>来源不完整的材料片段（'+incomplete.length+'）</summary>'+incomplete.map(function(row){return '<p>'+escapeChainText(row.quote||'此记录未提供原句。')+'</p>';}).join('')+'</details>':'')+
     (missing.length?'<h4>还需补充</h4><ul>'+missing.map(function(s){return '<li>'+escapeChainText(s)+'</li>';}).join('')+'</ul>':'')+
@@ -9374,10 +9425,22 @@ function chainLayoutMetaHtml(evidence,status,count,unclassifiedCount){
   var research={ready:supplement?'基础检索完成':'本轮检索完成',pending:'本轮检索不完整',partial:'本轮检索不完整',failed:'本轮检索未完成',unavailable:'本轮检索未完成'}[evidence.researchStatus]||'检索状态未记录';
   var supplementLabel=supplement?(incomplete?'补充核验未完整':'补充核验完成'):'';
   if(supplement&&supplement.status==='scope_mismatch')supplementLabel+='（材料范围不一致）';
+  var counts=supplement&&supplement.coverage,summary=[];
+  if(evidence.publicResearch&&evidence.publicResearch.status==='city_package'&&evidence.onlineSupplement){
+    research='城市材料已读取 · '+(evidence.onlineSupplement.status==='ready'?'整体联网检索完成':'整体联网检索未完成');
+  }
+  if(counts&&counts.total===count){
+    [['completed','补查完成'],['existing','沿用依据'],['incomplete','补查不完整'],['deferred','尚未补查'],['not_targeted','待明确产品']].forEach(function(pair){
+      var value=counts[pair[0]];
+      if(Number.isInteger(value)&&value>0&&value<=count)summary.push(pair[1]+' '+value+' 项');
+    });
+    if(summary.length)supplementLabel='节点专项调研';
+  }
   var errorMessages=errors.map(function(error){return typeof error==='string'?error:error&&typeof error.message==='string'?error.message:error&&typeof error.code==='string'?error.code:'';}).filter(Boolean);
   var time=typeof evidence.generatedAt==='number'?new Date(evidence.generatedAt):null;
   var date=time&&Number.isFinite(time.getTime())?chainAssessmentDate(time.toISOString(),true):'';
   return '<div class="chain-layout-context"><div class="chain-layout-context-row"><strong>'+label+'</strong><span>'+research+'</span>'+(supplementLabel?'<span>'+supplementLabel+'</span>':'')+(unfinished?'<span>未完成 '+unfinished+' 组</span>':'')+(errors.length?'<span>错误记录 '+errors.length+' 条</span>':'')+(date?'<span>图谱生成：'+escapeChainText(date)+'</span>':'')+'</div>'+
+    (summary.length?'<p class="chain-research-summary">'+summary.join(' · ')+'</p>':'')+
     (sourceOnly?'<p class="chain-source-only">本次仅按可追溯的归档原文整理环节；公开调研或模型整理未完成，未作新的强弱评价。</p>':'')+
     '<p>范围：当前方向、本次取得的材料；不是完整产业清单，不能据此推断现实缺失。</p>'+
     (chainLayoutText(taxonomy.description)?'<p>分类口径'+(chainLayoutText(taxonomy.label)?'（'+escapeChainText(taxonomy.label)+'）':'')+'：'+escapeChainText(taxonomy.description)+'</p>':'')+
@@ -9404,10 +9467,10 @@ function chainExplorerHtml(topic,segments,recs,p,unclassified,status,evidence){
   var other=unclassified.length?'<details class="chain-layout-other"'+(nodes.length===unclassified.length?' open':'')+'><summary>待归类材料 <span>'+unclassified.length+' 项</span></summary><p>暂不放入上中下游；原文及分类依据保留供核对。</p><div class="industry-chain-nodes">'+unclassified.map(card).join('')+'</div></details>':'';
   var metric=function(value,label){return '<div class="chain-overview-metric"><strong>'+value+'</strong><span>'+label+'</span></div>';};
   return '<section class="chain-explorer" data-chain-key="'+escapeChainText(key)+'" data-chain-mode="'+mode+'" aria-label="产业链布局与评价">'+
-    '<div class="chain-explorer-toolbar"><div class="chain-explorer-title"><span>INDUSTRY LANDSCAPE</span><h2>'+escapeChainText(topic)+'<small>产业链图谱</small></h2><p>查看有出处的环节记录，评价与原文分开展示。</p></div><div class="chain-view-switch" aria-label="图谱视图"><button type="button" class="'+(mode==='layout'?'is-active':'')+'" data-chain-mode-button="layout" aria-pressed="'+(mode==='layout')+'" onclick="setChainExplorerMode(this,\'layout\')">产业布局</button><button type="button" class="'+(mode==='assessment'?'is-active':'')+'" data-chain-mode-button="assessment" aria-pressed="'+(mode==='assessment')+'" onclick="setChainExplorerMode(this,\'assessment\')">薄弱评价</button></div></div>'+
+    '<div class="chain-explorer-toolbar"><div class="chain-explorer-title"><span>INDUSTRY LANDSCAPE</span><h2>'+escapeChainText(topic)+'<small>产业链图谱</small></h2><p>发展阶段看项目进展，薄弱评价看实际供给和约束。</p></div><div class="chain-view-switch" aria-label="图谱视图"><button type="button" class="'+(mode==='layout'?'is-active':'')+'" data-chain-mode-button="layout" aria-pressed="'+(mode==='layout')+'" onclick="setChainExplorerMode(this,\'layout\')">产业布局</button><button type="button" class="'+(mode==='assessment'?'is-active':'')+'" data-chain-mode-button="assessment" aria-pressed="'+(mode==='assessment')+'" onclick="setChainExplorerMode(this,\'assessment\')">薄弱评价</button></div></div>'+
     '<div class="chain-overview-metrics">'+metric(nodes.length,'已整理环节 / 线索')+metric(withOriginal,'有原文的节点')+metric(assessed,'具备评价依据')+metric(unclassified.length,'产业位置待确认')+'</div>'+
     chainLayoutMetaHtml(evidence,status,nodes.length,unclassified.length)+
-    '<div class="chain-explorer-layout" data-chain-panel="layout"'+(mode==='layout'?'':' hidden')+'><div class="chain-layout-caption"><span>按产业环节组织材料 · 色条与标签表示薄弱评价</span><span>并列展示，不表示已证实的供货关系</span></div><div class="industry-chain-body">'+lanes+'</div>'+other+'</div>'+
+    '<div class="chain-explorer-layout" data-chain-panel="layout"'+(mode==='layout'?'':' hidden')+'><div class="chain-layout-caption"><span>卡片右上角显示薄弱评价，阶段与风险单列</span><span>并列展示，不表示已证实的供货关系</span></div><div class="industry-chain-body">'+lanes+'</div>'+other+'</div>'+
     '<div class="chain-explorer-assessment" data-chain-panel="assessment"'+(mode==='assessment'?'':' hidden')+'>'+_renderRichChain(topic,segments,recs,p,unclassified,status,evidence)+'</div>'+
     templates.join('')+'<aside class="chain-node-drawer" role="dialog" aria-label="环节详情与原文依据" hidden onkeydown="if(event.key===\'Escape\')closeChainLayoutNode(this)"><div class="chain-node-drawer-header"><span>资料与判断分开展示</span><button type="button" class="chain-node-drawer-close" aria-label="关闭环节详情" onclick="closeChainLayoutNode(this)">×</button></div><div class="chain-node-drawer-content"></div></aside></section>';
 }

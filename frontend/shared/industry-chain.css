@@ -655,3 +655,22 @@
 .industry-submitted-demand h3 { margin:8px 0 14px; color:#2c506c; font-size:18px; }
 .industry-submitted-demand h4 { margin:20px 0 5px; color:#47677e; font-size:13px; }
 .industry-submitted-demand p { white-space:pre-wrap; overflow-wrap:anywhere; }
+
+/* A reported stage and a reviewed constraint can coexist on the same node. */
+.chain-stage-line {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 3px 8px;
+  margin-top: 9px;
+  font-size: 11px;
+  line-height: 1.65;
+  color: #385873;
+}
+.chain-stage-line strong { font-weight: 600; }
+.chain-stage-label, .chain-stage-progress { color: #60768a; }
+.chain-stage-progress { display: block; font-size: 10px; margin-top: 3px; }
+.chain-risk-flag { background: #fff3e3; color: #87500c; padding: 1px 6px; border-radius: 4px; }
+.chain-stage-copy { display: block; margin-top: 5px; font-size: 12px; line-height: 1.7; color: #455f76; overflow-wrap: anywhere; }
+.chain-layout-node .chain-stage-copy { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 11px; }
+.chain-research-summary { color: #375c7b; font-weight: 500; }
