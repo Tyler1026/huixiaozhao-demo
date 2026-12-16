@@ -10,6 +10,7 @@ import re
 from datetime import date
 from urllib.parse import urlsplit
 
+from .claim_support import priority_error
 from .topic_chain import _topic_supports
 from .chain_assessment import _aliases, _sentences
 from .source_article import source_article_body
@@ -743,6 +744,12 @@ opportunity_type=validation_collaboration以原文明确的中试、工程验证
         verdict=by_index.get(index,{})
         reason=verdict.get('reason','复核未返回本项结论。')
         valid=verdict.get('valid') is True and isinstance(reason,str) and 2<=len(reason)<=1000
+        if valid:
+            error = priority_error(proposal, catalog, city=context.get('city', ''))
+            if error:
+                diagnostics.append({'index':index,'focus':proposal['focus'],'valid':False,
+                                    'code':'unsupported_premise', 'detail':error, 'reason':'建议中的事实前提缺少同一主体、阶段或口径的原文，请改为核实问题。'})
+                continue
         diagnostics.append({'index':index,'focus':proposal['focus'],'valid':valid,
                             'code':'approved' if valid else 'review_rejected' if verdict else 'review_missing',
                             'reason':reason})

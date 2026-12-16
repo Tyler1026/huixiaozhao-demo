@@ -11,6 +11,7 @@ import uuid
 from .access_control import authorize_project, scoped_sync_view
 from .auth import AuthError, require_session
 from .auth_routes import error_response, respond
+from .claim_support import priority_error
 from .chain_identity import chain_input_identity, chain_report_text, identity_json, identity_matches
 from .topic_evidence import topic_report_context
 from .topic_research import research_topic, validate_report
@@ -38,6 +39,38 @@ def _saved_report(state, body):
     return context, text, identity, metadata
 
 
+def _saved_catalog(sources, catalog):
+    """Match old references before adding new ones, including renamed collisions."""
+    current = {(row['url'], row['quote']) for row in catalog.values()}
+    saved, conflicts = {}, set()
+    for source in sources:
+        if not isinstance(source, dict):
+            continue
+        sid, url, quote = (source.get(k) for k in ('id', 'url', 'quote'))
+        if not all(isinstance(value, str) and value for value in (sid, url, quote)):
+            continue
+        if sid in saved and (saved[sid]['url'], saved[sid]['quote']) != (url, quote):
+            conflicts.add(sid)
+        # Refresh retrieval is bounded. An intact saved excerpt can fall
+        # outside today's selected set. Never rebind it to a new ID occupant.
+        if (url, quote) not in current:
+            digest = hashlib.sha256((url + '\0' + quote).encode()).hexdigest()
+            if sid not in ('tr_' + digest[:20], 'dir_' + digest[:24]):
+                conflicts.add(sid)
+        saved[sid] = source
+    return {sid: row for sid, row in saved.items() if sid not in conflicts}
+
+
+def _reviewed_card(row, catalog):
+    if not isinstance(row, dict) or row.get('state') != 'reviewed_inference':
+        return False
+    ids = row.get('evidence_ids')
+    return (isinstance(ids, list) and bool(ids)
+            and all(isinstance(sid, str) and sid in catalog for sid in ids)
+            and all(isinstance(row.get(k), str) and row[k].strip()
+                    for k in ('focus', 'comparison', 'reason', 'action')))
+
+
 def _merge_directions(metadata, text, topic, result, findings, verification, run_id):
     """Keep old publication references intact; rename only new ID collisions."""
     saved = copy.deepcopy(metadata) if isinstance(metadata, dict) else {}
@@ -47,6 +80,7 @@ def _merge_directions(metadata, text, topic, result, findings, verification, run
     sources = copy.deepcopy(sources)
     by_id = {row.get('id'): row for row in sources if isinstance(row, dict)}
     catalog = evidence_catalog(findings)
+    old_catalog = _saved_catalog(sources, catalog)
     priorities = copy.deepcopy(result['plan'].get('analytical_priorities') or [])
     ids = list(dict.fromkeys(sid for row in priorities for sid in row.get('evidence_ids', [])))
     remap = {}
@@ -77,11 +111,12 @@ def _merge_directions(metadata, text, topic, result, findings, verification, run
             if key.endswith('_ids') and isinstance(value, list):
                 row[key] = [remap.get(sid, sid) for sid in value]
     analysis = copy.deepcopy(saved.get('analysis')) if isinstance(saved.get('analysis'), dict) else {}
-    new_focus={row['focus'] for row in priorities}
-    priorities += [copy.deepcopy(row) for row in (analysis.get('priorities') or [])
-                   if isinstance(row,dict) and row.get('state')=='reviewed_inference'
-                   and row.get('focus') not in new_focus and row.get('evidence_ids')
-                   and all(sid in by_id for sid in row['evidence_ids'])]
+    new_focus = {row['focus'] for row in priorities}
+    if (saved.get('topic') == topic and saved.get('reportText') == text
+            and analysis.get('contract') == 'topic-report-analysis-v2'):
+        priorities.extend(row for row in (analysis.get('priorities') or [])
+                          if _reviewed_card(row, old_catalog) and row['focus'] not in new_focus
+                          and not priority_error(row, old_catalog, city=findings.get('city', '')))
     analysis.update(contract='topic-report-analysis-v2', priorities=priorities,
                     status='supported_analysis',
                     review_diagnostics=copy.deepcopy(result.get('review_diagnostics') or []),
@@ -149,6 +184,8 @@ def serve_topic_priorities(handler, body, *, complete, audit, research=research_
             raise TopicReportError('direction_generation_incomplete',
                 '本轮方向生成或来源复核未完成，不能据此认定没有招商机会。请重试；已有报告和建议已保留。')
         selected = evidence_catalog(findings)
+        if any(not _reviewed_card(row, selected) for row in priorities):
+            raise TopicReportError('evidence_validation_failed', '建议缺少审稿记录或原文依据，已有结果已保留。')
         ids = {sid for row in priorities for sid in row.get('evidence_ids', [])}
         factual_text = '\n'.join(selected[sid]['quote'].replace('\n', ' ') + ' [' + sid + ']'
                                  for sid in ids if sid in selected)

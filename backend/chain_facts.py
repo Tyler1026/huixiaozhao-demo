@@ -9,7 +9,7 @@ from __future__ import annotations
 import copy
 
 from .chain_assessment import _literal_span
-from .topic_chain import chain_source_catalog, _topic_supports
+from .topic_chain import chain_source_catalog, _node_source_supports
 
 
 def attach_source_statements(result, findings, context):
@@ -29,7 +29,7 @@ def attach_source_statements(result, findings, context):
             continue
         statements = [row for row in catalog.values()
                       if _literal_span(name, row['quote'])
-                      and _topic_supports(name, row['quote'], context.get('topic'))]
+                      and _node_source_supports(name, row['quote'], context.get('topic'))]
         # Rebuild from the current original catalog; an earlier supplied facts
         # array is not an authority and cannot bypass the source checks.
         node['facts'] = [dict(kind='source_statement', evidence_id=row['id'],
