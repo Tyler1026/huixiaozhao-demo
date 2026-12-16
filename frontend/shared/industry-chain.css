@@ -750,3 +750,69 @@
 .chain-stage-copy { display: block; margin-top: 5px; font-size: 12px; line-height: 1.7; color: #455f76; overflow-wrap: anywhere; }
 .chain-layout-node .chain-stage-copy { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 11px; }
 .chain-research-summary { color: #375c7b; font-weight: 500; }
+
+/* A dimension describes its own cited evidence. Only the overall rating
+   sets the color of a node. Keep short labels intact in narrow columns. */
+.chain-overview-metric > span,
+.chain-overall-label,
+.chain-dimension-label,
+.chain-dimension-badge,
+.chain-dimension-refs { white-space: nowrap; }
+.chain-overall-label { align-self: center; font-size: 11px; color: #60768a; }
+.chain-dimension-lines {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  gap: 8px;
+  margin: 10px 0 4px;
+  text-align: left;
+  font-size: 12px;
+  line-height: 1.65;
+  color: #395874;
+}
+.chain-dimension-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+}
+.chain-dimension-label { font-weight: 600; }
+.chain-dimension-badge {
+  border-radius: 4px;
+  padding: 0 5px;
+  background: #edf3f8;
+  color: #405f7a;
+  font-size: 11px;
+}
+.chain-dimension-row.is-risk .chain-dimension-badge { background: #fff3e3; color: #87500c; }
+.chain-dimension-row.is-unknown .chain-dimension-badge { background: #f4f6f8; color: #60768a; }
+.chain-dimension-text {
+  flex-basis: 100%;
+  min-width: 0;
+  color: #455f76;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.chain-dimension-refs { color: #4c6d89; font-size: 11px; }
+.chain-dimension-details {
+  margin-top: 10px;
+  min-width: 0;
+  color: #526d85;
+  font-size: 12px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.chain-dimension-details > summary { cursor: pointer; color: #385b78; font-weight: 600; }
+.chain-dimension-details > summary:focus-visible { outline: 2px solid #7db0d8; outline-offset: 2px; }
+.chain-dimension-details .chain-dimension-lines {
+  padding: 10px;
+  background: #f7f9fc;
+  border-radius: 6px;
+}
+.chain-dimension-source { margin-top: 10px; }
+.chain-dimension-source .chain-layout-source { padding: 4px 0 10px; text-align: left; }
+.chain-dimension-source a { color: #376993; text-underline-offset: 3px; }
+.chain-explorer .chain-dimension-details[open] {
+  max-height: 420px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}

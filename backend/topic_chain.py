@@ -207,6 +207,7 @@ def classify_node(name, topic):
 def chain_source_catalog(research, context=None, *, limit=MAX_SOURCES):
     """Require exact quote, URL and content-hash binding to fetched archive."""
     from .city_chain_supplement import passage_scope
+    from .topic_research import page_for_quote
 
     if not isinstance(research, dict):
         return {}
@@ -258,6 +259,8 @@ def chain_source_catalog(research, context=None, *, limit=MAX_SOURCES):
         # The same document may cover several regions. Recompute after archive
         # validation so neither the first passage nor a stale row sets scope.
         result[sid]['source_scope'] = passage_scope(quote, research.get('city'), source.get('title'))
+        if row.get('pdf_page'):
+            result[sid]['pdf_page'] = page_for_quote(fulltext, quote)
         result[sid].update(id=sid, source_id=source_id, url=url, quote=quote, retrieval='fetched',
                            fulltext_sha256=source['fulltext_sha256'], verification_status='unverified')
         if len(result) >= (192 if supplement else min(192, max(1, limit))):
@@ -1009,6 +1012,12 @@ def build_chain(context, research, complete):
         raw = complete(system, prompt, 4800)
         if isinstance(raw, str):
             raw = json.loads(raw.strip().removeprefix('```json').removesuffix('```').strip())
+        # A matching original and fresh document link can preserve a specific
+        # product even if this run selected only a broader category. Pass it
+        # through all normal name, industry and source checks again.
+        revisited = research.get('_rechecked_products')
+        if revisited and isinstance(raw, dict) and isinstance(raw.get('nodes'), list) and raw['nodes']:
+            raw = dict(raw, nodes=raw['nodes'] + revisited)
         result = normalize_chain_plan(raw, research, context)
     except Exception as error:
         return _source_only_chain(context, research, error)

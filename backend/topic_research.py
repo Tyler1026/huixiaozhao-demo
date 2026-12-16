@@ -364,6 +364,71 @@ def _balanced_chain_rows(candidates, limit, char_limit=None, *, targets=(), city
     return selected
 
 
+_PAGE_FOOTER = re.compile(r'(?m)^[ \t　]*([1-9]\d{0,3})[ \t　]*[/／][ \t　]*([1-9]\d{0,3})[ \t　]*\r?$')
+_REPORT_HEADER = re.compile(r'^[^\r\n。！？；，]{0,100}20\d{2}\s*年(?:半年度|年度|第[一二三四1-4]季度)报告(?:全文)?$')
+_PDF_TITLE = re.compile(r'^(?:公开\s*)?PDF(?:\s*原文.*)?$|\.pdf$|^\[PDF\]', re.I)
+_PDF_HEADING = re.compile(r'^(?:第[一二三四五六七八九十百\d]+[节章]|[一二三四五六七八九十百\d]+、|[（(][一二三四五六七八九十百\d]+[）)])')
+_PDF_SENTENCE_END = re.compile(r'[。！？!?]+[”’」』]*')
+_PDF_SUBJECT = re.compile(r'^(?:本?公司|[\u3400-\u9fffA-Za-z]{1,24}(?:公司|集团|工厂|分厂))')
+
+
+def _numbered_pages(text):
+    """Trust a consistent series of standalone printed footers, never line counts."""
+    footers = list(_PAGE_FOOTER.finditer(text))
+    if len(footers) < 2 or text[footers[-1].end():].strip():
+        return []
+    total = int(footers[0][2])
+    if total < len(footers):
+        return []
+    pages, start = [], 0
+    for number, footer in enumerate(footers, 1):
+        if int(footer[1]) != number or int(footer[2]) != total or not text[start:footer.start()].strip():
+            return []
+        pages.append((start, footer.start()))
+        start = footer.end()
+    return pages
+
+
+def _quote_page(text, quote, pages):
+    offset = text.find(quote)
+    if offset < 0 or text.find(quote, offset + 1) >= 0:
+        return None
+    return next((number for number, (start, end) in enumerate(pages, 1)
+                 if start <= offset and offset + len(quote) <= end), None)
+
+
+def page_for_quote(text, quote):
+    """Return a page only for a unique, unchanged excerpt within that page."""
+    if not isinstance(text, str) or not isinstance(quote, str) or not quote.strip():
+        return None
+    return _quote_page(text, quote, _numbered_pages(text))
+
+
+def _pdf_passages(block):
+    """Preserve soft line breaks verbatim. Drop unfinished sentences at hard boundaries."""
+    pending, ambiguous = [], False
+    for line in block.splitlines(keepends=True):
+        label = line.strip()
+        if (not label or _PAGE_FOOTER.fullmatch(label) or _REPORT_HEADER.fullmatch(label)
+                or re.match(r'^\S{1,32}\s+指(?:\s|$)', label)
+                or (_PDF_HEADING.match(label) and not _PDF_SENTENCE_END.search(label)
+                    and not re.search(r'[，、,]$', label))):
+            pending, ambiguous = [], False
+            continue
+        # Never join a new company to a previous subject or silently drop a
+        # qualification (e.g. "尚无证据证明\n甲公司已……") before that company.
+        if pending and _PDF_SUBJECT.match(label):
+            ambiguous = True
+        start = 0
+        for match in _PDF_SENTENCE_END.finditer(line):
+            if not ambiguous:
+                yield ''.join(pending) + line[start:match.end()]
+            pending, ambiguous = [], False
+            start = match.end()
+        if line[start:].strip():
+            pending.append(line[start:])
+
+
 def select_source_paragraphs(text, topic, *, limit=None, mode='draft', source_title='',
                              node_targets=(), city=''):
     """Relevant whole source paragraphs; never split a sentence to fit.
@@ -391,13 +456,19 @@ def select_source_paragraphs(text, topic, *, limit=None, mode='draft', source_ti
     max_chars = 5000 if mode == 'chain' else MAX_EXCERPT_CHARS
     if not terms:
         return []
+    # A web article may merely mention a report. Keep ordinary article
+    # boundaries unless we have an actual PDF or a disclosure heading.
+    title = source_title if isinstance(source_title, str) else ''
+    pdf = bool(_PDF_TITLE.search(title) or _REPORT_HEADER.fullmatch(text.partition('\n')[0].strip())
+               or (mode == 'chain' and _REPORT_HEADER.fullmatch(title)))
+    pages = _numbered_pages(text) if pdf else []
     blocks = (block for span in source_article_spans(grounding._eligible_body(text))
               for block in re.split(r'\n\s*\n', span.strip()))
     candidates, seen = [], set()
     for block in blocks:
-        # Newlines already supplied by the source are valid boundaries. An
-        # oversized single line is omitted, not cut at an arbitrary character.
-        lines = block.splitlines() if len(block) > max_chars else [block]
+        # Preserve existing web block boundaries. PDF line wraps are not
+        # paragraph breaks and must never create an independent fragment.
+        lines = _pdf_passages(block) if pdf else (block.splitlines() if len(block) > max_chars else [block])
         for paragraph in lines:
             paragraph = paragraph.strip()
             minimum = 20 if targets or energy_topic_branches(topic) and _RESEARCH_CONSTRAINT.search(paragraph) else 35
@@ -447,12 +518,19 @@ def select_source_paragraphs(text, topic, *, limit=None, mode='draft', source_ti
     if facets:
         # Select whole paragraphs across all four roles before repeated high
         # keyword-score passages can consume one page's entire allowance.
-        return _balanced_chain_rows(candidates, limit, targets=targets, city=city)
-    # Per-document balance prevents a long introduction from taking every
-    # slot before its later constraint or policy direction can be selected.
-    identified = [dict(row, id=str(index)) for index, row in enumerate(candidates)]
-    return [{key:value for key, value in row.items() if key != 'id'}
-            for row in _balanced_report_rows(identified, limit, topic)]
+        selected = _balanced_chain_rows(candidates, limit, targets=targets, city=city)
+    else:
+        # Per-document balance prevents a long introduction from taking every
+        # slot before its later constraint or policy direction can be selected.
+        identified = [dict(row, id=str(index)) for index, row in enumerate(candidates)]
+        selected = [{key:value for key, value in row.items() if key != 'id'}
+                    for row in _balanced_report_rows(identified, limit, topic)]
+    if pages:
+        for row in selected:
+            page = _quote_page(text, row['quote'], pages)
+            if page is not None:
+                row['pdf_page'] = page
+    return selected
 
 
 def research_topic(city, topic, *, mode='draft', questions=(), basis=(), provider=None,
