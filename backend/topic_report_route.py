@@ -18,6 +18,32 @@ from .topic_research import research_topic, validate_report
 from .topic_reports import build_report, TopicReportError
 
 
+def _check_publication(report, verified, phase):
+    """An unused chain source or bibliography entry cannot justify a completion."""
+    body = report['text'].split('\n## 参考文献', 1)[0]
+    cited = False
+    for source in report['sources']:
+        original = verified.get(source['id'])
+        if not original or any(source.get(k) != original.get(k) for k in ('quote', 'url')):
+            raise TopicReportError('evidence_validation_failed', '报告来源发生变化，结果未保存。')
+        if source.get('label') and source.get('cited_in_report', True):
+            label = ('来源 ' if phase == 1 else '') + source['label']
+            url = source['url'].replace(')', '%29').replace('(', '%28')
+            if '[' + label + '](' + url + ')' in body:
+                cited = True
+    if not cited:
+        raise TopicReportError('insufficient_topic_evidence', '正文没有可追溯的原文依据，请补充该方向资料后重试。')
+    # The reviewed plan is rendered into prose and also published as actionable
+    # cards. Verify that the latter still point at those exact reviewed rows.
+    plan, analysis = report['plan'], report['analysis']
+    if (analysis.get('priorities') != plan.get('analytical_priorities')
+            or analysis.get('composition') != plan.get('composition')
+            or any(row.get('state') != 'reviewed_inference' or not row.get('evidence_ids')
+                   or any(sid not in verified for sid in row['evidence_ids'])
+                   for row in analysis.get('priorities', []))):
+        raise TopicReportError('evidence_validation_failed', '研判建议或章节与审稿记录不一致，结果未保存。')
+
+
 def serve_topic_report(handler, body, *, read_state, complete, audit,
                        research=research_topic, clock=time.monotonic, package_loader=None):
     """No source or model error can produce a successful finish event."""
@@ -124,6 +150,7 @@ def serve_topic_report(handler, body, *, read_state, complete, audit,
         by_id = {s['id']: s for s in report['sources']}
         findings['evidence'] = [by_id.get(s['id'], s) for s in findings['evidence']]
         report['text'], report['sources'] = render_report(report['plan'], context, findings, phase)
+        _check_publication(report, by_id, phase)
 
         # Material and access checks are performed against a fresh authoritative
         # snapshot immediately before any completed report leaves the server.

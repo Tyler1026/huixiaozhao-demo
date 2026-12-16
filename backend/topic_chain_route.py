@@ -223,11 +223,6 @@ def serve_topic_chain(handler, body, *, complete, audit, research=research_topic
             ):
                 raise TopicChainError('chain_classification_unavailable',
                     '本轮未完成产业环节分类，也未取得可保存的相关原文。')
-        node_analysis = {}
-        if has_lanes:
-            from .chain_node_analysis import analyze_nodes
-            event('research.status', stage='node_analysis', message='正在逐环节分析发展阶段、依据和下一步行动')
-            node_analysis = analyze_nodes(context, result, bounded_complete)
         source_only = not has_lanes or generation.get('mode') == 'source_only'
         from .chain_assessment import build_assessment, unavailable_assessment
         event('research.status', stage='assessment', message=('模型整理未完成，本轮只保留原文环节，不判定薄弱程度'
@@ -290,6 +285,12 @@ def serve_topic_chain(handler, body, *, complete, audit, research=research_topic
         # nodes when all three lanes were already populated.
         from .chain_facts import attach_source_statements
         attach_source_statements(result, findings, context)
+        # Grade the final node set once, including late local counterevidence.
+        node_analysis = {}
+        if has_lanes:
+            from .chain_node_analysis import analyze_nodes
+            event('research.status', stage='node_analysis', message='正在逐环节分析发展阶段、依据和下一步行动')
+            node_analysis = analyze_nodes(context, result, bounded_complete)
         event('research.status', stage='reasoning', message=('正在保存原文及未完成复核的状态'
               if source_only else '正在对比本地基础与产业要求，并交叉核对补链判断'))
         try:

@@ -14,7 +14,8 @@ from concurrent.futures import ThreadPoolExecutor
 from .chain_assessment import _nodes, _sentences, _node_scope, _aliases, _GEO, _DENIAL, _UNCERTAIN, _CONDITIONAL, _planned, _literal_span, _node_gap_object_matches
 from .chain_reasoning import (_parse, _clean_text, _premise, _enterprise_links,
                               _NUMBER, _PUBLICITY)
-from .topic_chain import chain_source_catalog, _topic_supports
+from .topic_chain import chain_source_catalog, _node_source_supports, _topic_supports
+from .claim_support import premise_error
 
 LEVELS = ('strong', 'mid', 'weak', 'unknown')
 DIMENSIONS = ('supply', 'dependency', 'maturity', 'coordination')
@@ -298,6 +299,10 @@ def _candidate(row, names, catalog, context):
     if any(p is None for p in premises + opposition):
         return None
     actual = [p for p in premises if p['role'] not in _EXCLUDED_ROLES]
+    for p in actual + opposition:
+        matched = _literal_span(names[row['node_id']], p['statement'])
+        if matched and not _node_source_supports(matched, p['statement'], context.get('topic')):
+            return None
     if not any(_mentions_node(names[row['node_id']], p) for p in premises
                if p['role'] not in ('local_presence', 'local_affiliation', 'local_site')):
         return None
@@ -406,6 +411,20 @@ def _candidate(row, names, catalog, context):
     ):
         if re.search(asserted, claims) and not re.search(required, selected):
             return None
+    # The level has its own typed support above. Before editorial review,
+    # remove unbound free-text additions without losing that supported result.
+    cited = [dict(p['source'], quote=p['statement']) for p in premises + opposition]
+    def unsupported(value):
+        return premise_error(value, cited, city=context.get('city', ''))
+    if unsupported(reason):
+        reason = ('所引原文记录了该环节的实际活动，具体范围见原文。' if level == 'strong'
+                  else '所引原文涉及该环节的约束，适用范围与持续时间仍需核实。')
+    if unsupported(action):
+        action = '核实当前供应主体、实际交付和需求规模。'
+    if unsupported(comparison):
+        comparison = '请按同一产品、地区与时期核对供需和约束条件。'
+    missing = [x for x in missing if not unsupported(x)]
+    limits = [x for x in limits if not unsupported(x)]
     if level == 'strong':
         comparison = ('以生产设施是否已建成为基准；建成不等于量产、满产或稳定交付。' if facility and not direct else
                       '以是否已有实际运行、生产或交付实践为基准；绿色仅表示已有支撑，不推断供需充足或其他地区的总体水平。')

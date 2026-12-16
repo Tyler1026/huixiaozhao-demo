@@ -11,7 +11,7 @@ import json
 import re
 import unicodedata
 
-from .topic_chain import chain_source_catalog, _topic_supports, taxonomy_for_topic, _DOMAIN_CUES
+from .topic_chain import chain_source_catalog, _node_source_supports, _topic_supports, taxonomy_for_topic, _DOMAIN_CUES
 
 _DIMENSIONS = (
     ('supply', '本地供给'), ('dependency', '外部依赖'),
@@ -316,7 +316,7 @@ def _normalize(raw, catalog, context, node_names):
             for clause in clauses:
                 if target != 'chain':
                     name = node_names[target]
-                    if name not in clause or not _topic_supports(name, clause, context.get('topic')):
+                    if name not in clause or not _node_source_supports(name, clause, context.get('topic')):
                         continue
                     if re.search(r'产业链(?:整体|总体)|全产业链|整体产业|总体产业', clause):
                         continue
@@ -459,7 +459,7 @@ def _direct_node_findings(catalog, context, chain_result):
         for sid, source in catalog.items():
             for index, sentence in enumerate(_sentences(source['quote'])):
                 matched = _literal_span(node['name'], sentence)
-                if not matched or not _topic_supports(matched, sentence, context.get('topic')):
+                if not matched or not _node_source_supports(matched, sentence, context.get('topic')):
                     continue
                 if (_DENIAL.search(sentence) or _UNCERTAIN.search(sentence) or _CONDITIONAL.search(sentence)
                         or re.search(r'尚未|未(?:建成|投产|量产|形成|实现|组建|成立)|不具备', sentence)):

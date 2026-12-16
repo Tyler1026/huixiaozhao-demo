@@ -375,7 +375,19 @@ def build_priority_analysis(context, research, complete, *, phase=2, on_progress
     plan, selection = _retry_selection(raw, plan, context, research, phase, complete, system, prompt)
     approved, review = review_priorities(plan.get('analytical_priorities', []), catalog, context, complete)
     generation = {'attempted': False, 'status': 'reviewed' if approved else 'not_reviewed'}
-    if phase == 2 and not approved:
+    # Keep a grounded project as an unanswered task, never as a reviewed card.
+    # Regenerating the same proposal cannot supply the missing project fact.
+    if not approved and review and all(r['code'] == 'unsupported_premise' for r in review):
+        for row in plan['analytical_priorities']:
+            if len(plan['priorities']) >= 3:
+                break
+            if row.get('opportunity_type') != 'project_followup':
+                continue
+            task = _action(dict(row, action='verify_timeline'), catalog)
+            if task and not any(old['focus'] == task['focus'] for old in plan['priorities']):
+                plan['priorities'].append(task)
+                generation['status'] = 'verification_only'
+    if phase == 2 and not approved and generation['status'] != 'verification_only':
         if callable(on_progress):
             on_progress({'stage': 'direction_analysis', 'message': '正在按已有产品能力与验证任务补充研判方向'})
         candidates, generation = _supplement_priority_candidates(plan, context, catalog, complete,
