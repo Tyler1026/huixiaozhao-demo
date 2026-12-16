@@ -150,7 +150,7 @@ def _document_title(title, fulltext):
     return title
 
 
-def search_plan(city, topic, mode='draft'):
+def search_plan(city, topic, mode='draft', *, local_first=False):
     """No questionnaire answers, materials, company secrets or model text."""
     city, topic = _public_label(city, 40), _public_label(topic, 100)
     if mode not in ('draft', 'full', 'chain'):
@@ -166,12 +166,12 @@ def search_plan(city, topic, mode='draft'):
                  else ('材料 关键部件', '研制 制造 总装 测试', '运营 应用 服务'))
         lanes = [f'{common} 产业链 {lane} {role} ' + ' '.join(facets[lane][:5])
                  for lane, role in zip(('上游', '中游', '下游'), focus)]
-        return lanes + [f'{common} 产业链 行动方案 全文 site:gov.cn',
-                f'{common} 产业链 规划 建成 投产 原文',
-                f'{common} 本地产业链 短板 配套不足 供应缺口 外部依赖 原文',
-                f'{common} 本地产能 研发中试 量产 协同配套 现状 原文',
-                f'{city} {subject} 现有企业 生产基地 已投产 已交付',
-                f'{city} {subject} 上下游 配套产品 研发制造 已形成']
+        plans = [f'{common} 产业链 行动方案 全文 site:gov.cn', f'{common} 产业链 规划 建成 投产 原文']
+        gaps = [f'{common} 本地产业链 短板 配套不足 供应缺口 外部依赖 原文',
+                f'{common} 本地产能 研发中试 量产 协同配套 现状 原文']
+        local = [f'{city} {subject} 现有企业 生产基地 已投产 已交付',
+                 f'{city} {subject} 上下游 配套产品 研发制造 已形成']
+        return local + gaps + lanes + plans if local_first else lanes + plans + gaps + local
     branches = energy_topic_branches(topic)
     if branches:
         roles = ['现有企业 产品 产线 供应 已投产 已交付 年度报告',
@@ -190,8 +190,8 @@ def search_plan(city, topic, mode='draft'):
     return queries
 
 
-def _public_nodes(node_targets):
-    """Keep at most six server-selected products and optional public legal names."""
+def _public_nodes(node_targets, limit=6):
+    """Keep only bounded server-selected products and optional public legal names."""
     from .topic_chain import _DOCUMENT_NAME, _GENERIC_NAMES
     names = {}
     for target in node_targets or ():
@@ -213,7 +213,7 @@ def _public_nodes(node_targets):
                 or not re.fullmatch(r'[\u3400-\u9fffA-Za-z0-9（）()·]{2,50}(?:有限公司|有限责任公司|股份公司)', company)):
             company = ''
         names[name] = company
-        if len(names) == 6:
+        if len(names) == limit:
             break
     return names
 
@@ -229,6 +229,21 @@ def node_search_plan(city, topic, node_targets):
         first_round.append(f'{city} {name} 生产基地 企业 项目进展 投产 供应 采购需求')
         follow_ups.append(f'{company or city} {name} 年度报告 交付 履约风险 进口依赖 技术瓶颈')
     return first_round + follow_ups
+
+
+def _city_chain_queries(city, topic, targets):
+    """One wave of up to three queries. Each product still needs its own quote."""
+    city, topic = _public_label(city, 40), _public_label(topic, 100)
+    products = _public_nodes(targets, limit=10)
+    if len(products) <= 1:
+        return node_search_plan(city, topic, targets)
+    # The route interleaves lanes. A stride of three keeps similar products
+    # together and gives each group a search worker without a second queue.
+    names = [((company + ' ') if company else '') + name.replace('/', ' ')
+             for name, company in products.items()]
+    return [city + ' ' + ' 或 '.join(names[i::3]) +
+            ' 在当地的工厂、投产或交付履约风险，查地方政府原文或交易所、巨潮资讯公告'
+            for i in range(min(3, len(names)))]
 
 
 def _publisher(url):
@@ -366,7 +381,7 @@ def select_source_paragraphs(text, topic, *, limit=None, mode='draft', source_ti
     from .chain_node_research import _matches
     facets = research_facets(topic) if mode == 'chain' else {}
     chip = bool(facets and _CHIP_TOPIC.search(topic))
-    targets = {name: _clean(name) for name in _public_nodes(node_targets)} if node_targets and mode == 'chain' else {}
+    targets = {name: _clean(name) for name in _public_nodes(node_targets, limit=10)} if node_targets and mode == 'chain' else {}
     if node_targets and mode == 'chain' and not targets:
         return []
     title_matches = ([term for term in terms if term.casefold() in source_title.casefold()]
@@ -442,7 +457,7 @@ def select_source_paragraphs(text, topic, *, limit=None, mode='draft', source_ti
 
 def research_topic(city, topic, *, mode='draft', questions=(), basis=(), provider=None,
                    trusted_company_domains=(), now=None, progress=None, deadline_seconds=None,
-                   node_targets=()):
+                   node_targets=(), city_chain=False):
     """Search public sources and return an auditable, JSON-serializable bundle.
 
     ``trusted_company_domains`` must be derived by the server from established
@@ -456,7 +471,11 @@ def research_topic(city, topic, *, mode='draft', questions=(), basis=(), provide
     try:
         if node_targets:
             node_targets = tuple(node_targets)
-        queries = node_search_plan(city, topic, node_targets) if node_targets else search_plan(city, topic, mode)
+        if city_chain and mode == 'chain' and node_targets:
+            queries = _city_chain_queries(city, topic, node_targets)
+        else:
+            queries = (node_search_plan(city, topic, node_targets) if node_targets else
+                       search_plan(city, topic, mode, local_first=city_chain))
         if not queries:
             raise ValueError('invalid_public_node')
         live = copy.copy(provider) if provider is not None else providers.OpenAIResearchProvider.from_env(configured_environment(os.environ))
@@ -484,6 +503,9 @@ def research_topic(city, topic, *, mode='draft', questions=(), basis=(), provide
     # The existing transport receives the reduced timeout on this private copy.
     live.timeout = min(float(getattr(live, 'timeout', 30)), 30, budget)
     deadline = time.monotonic() + budget
+    if city_chain and mode == 'chain':
+        # Reserve time to normalize returned originals before the route cutoff.
+        live.chain_search_deadline = deadline - min(1.5, budget * 0.1)
     output['queries'] = queries
     closed = threading.Event()
 
@@ -500,12 +522,16 @@ def research_topic(city, topic, *, mode='draft', questions=(), basis=(), provide
         if time.monotonic() >= deadline:
             raise FutureTimeout()
         emit('started', query)
-        payload = live._search(query, min(live.search_count, 5))
+        # The OpenAI path already fetches up to eight originals. Apply the
+        # source-type filter before losing an official document to the top five.
+        openai_chain = city_chain and mode == 'chain' and getattr(live, '_openai_search_first', False)
+        payload = live._search(query, 8 if openai_chain else min(live.search_count, 5))
         normalized = live._normalize_results(payload)
         raw = payload.get('results') if isinstance(payload, dict) else []
         texts = {x.get('url'): x.get('text') for x in raw or [] if isinstance(x, dict)}
-        emit('completed', query, result_count=len(normalized))
-        return query, normalized, texts
+        partial = isinstance(payload, dict) and payload.get('partial_timeout') is True
+        emit('failed' if partial else 'completed', query, result_count=len(normalized))
+        return query, normalized, texts, partial
 
     evidence, seen, per_url = [], set(), {}
     source_limit = MAX_CHAIN_SOURCES if mode == 'chain' else MAX_SOURCES
@@ -518,7 +544,10 @@ def research_topic(city, topic, *, mode='draft', questions=(), basis=(), provide
         pending = [executor.submit(retrieve, query) for query in queries]
         for query, future in zip(queries, pending):
             try:
-                _, results, texts = future.result(timeout=max(0, deadline-time.monotonic()))
+                _, results, texts, partial = future.result(timeout=max(0, deadline-time.monotonic()))
+                if partial:
+                    output['errors'].append({'code': 'research_deadline', 'query': query,
+                                             'message': '公开检索达到时间预算，未完成的部分保留待核'})
             except FutureTimeout:
                 future.cancel()
                 emit('failed', query, code='research_deadline')
@@ -564,7 +593,8 @@ def research_topic(city, topic, *, mode='draft', questions=(), basis=(), provide
                 metadata = {'url': url, 'title': source_title,
                          'published_at': source_publication_date(fulltext, item.get('published')),
                          'published': source_publication_date(fulltext, item.get('published')), 'retrieved_at': stamp,
-                         'retrieval': 'fetched', 'retrieval_provider': live.search_provider,
+                         'retrieval': 'fetched', 'retrieval_provider': ('openai_discovery_public_original'
+                             if getattr(live, '_openai_search_first', False) else live.search_provider),
                          'source_type': kind, 'source': urlsplit(url).hostname,
                          'search_query': query, 'search_place': city, 'status': 'source',
                          'publisher_id': _publisher(url)}
@@ -591,7 +621,7 @@ def research_topic(city, topic, *, mode='draft', questions=(), basis=(), provide
         executor.shutdown(wait=False, cancel_futures=True)
     if mode == 'chain':
         evidence = _balanced_chain_rows(evidence, source_limit, MAX_CHAIN_EVIDENCE_CHARS,
-                                        targets=_public_nodes(node_targets), city=city)
+                                        targets=_public_nodes(node_targets, limit=10 if city_chain else 6), city=city)
     else:
         evidence = _balanced_report_rows(evidence, source_limit, topic)
     used_sources = {entry['source_id'] for entry in evidence}

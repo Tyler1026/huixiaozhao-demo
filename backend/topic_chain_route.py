@@ -179,7 +179,7 @@ def serve_topic_chain(handler, body, *, complete, audit, research=research_topic
                 findings = package_loader(dict(context, _researchMode='chain'), handler._scoped_state)
                 event('research.status', stage='online_supplement', message='城市材料已读取，正在联网补充产业链原始资料')
                 try:
-                    extra = research(context['city'], topic, mode='chain', basis=context['chunks'],
+                    extra = research(context['city'], topic, mode='chain', basis=context['chunks'], city_chain=True,
                         deadline_seconds=60, progress=lambda value:event('research.status', **value))
                 except Exception:
                     extra = {'city':context['city'],'topic':topic,'status':'unavailable',
@@ -256,12 +256,16 @@ def serve_topic_chain(handler, body, *, complete, audit, research=research_topic
             targets = city_targets(result, assessment_result, findings, context) if has_lanes else []
         else:
             targets = select_node_targets(result, assessment_result, limit=12, include_supported=False)
-        batches = [targets[i:i+6] for i in range(0, len(targets), 6)] if has_lanes else []
-        # Give the city-package path its own 40 s window after classification.
+        # Three parallel questions per city batch, each covering up to four
+        # products. Leave time for discovery AND retrieval of original pages.
+        batch_size = 10 if package_loader is not None else 6
+        batches = [targets[i:i+batch_size] for i in range(0, len(targets), batch_size)] if has_lanes else []
         # Keep the last 75 s of model-start budget for analysis and review.
-        search_deadline = min(280, clock() - started + 40) if package_loader is not None else 140
+        search_deadline = min(280, clock() - started + 135) if package_loader is not None else 140
         for batch_index, batch in enumerate(batches):
-            budget = min(20, max(0, search_deadline - (clock() - started)))
+            remaining_time = max(0, search_deadline - (clock() - started))
+            budget = (min(45, remaining_time / (len(batches) - batch_index))
+                      if package_loader is not None else min(20, remaining_time))
             if budget < 5:
                 remaining = [node for pending in batches[batch_index:] for node in pending]
                 findings = merge_node_research(findings, {
@@ -275,6 +279,7 @@ def serve_topic_chain(handler, body, *, complete, audit, research=research_topic
                                  node_targets=[{'name': t['name'], 'public_company': t['public_company']}
                                                if t.get('public_company') else t['name'] for t in batch],
                                  deadline_seconds=budget,
+                                 **({'city_chain': True} if package_loader is not None else {}),
                                  progress=lambda progress: event('research.status', **progress))
                 if package_loader is not None:
                     extra = validated_supplement(extra, findings, context, batch)

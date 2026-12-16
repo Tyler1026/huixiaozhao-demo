@@ -111,7 +111,13 @@ _TAXONOMIES = (
 
 _BAD_NAME = re.compile(r'[\x00-\x1f<>\[\]{}|。！？!?：:]|https?://', re.I)
 _GENERIC_NAMES = {'产业', '产业链', '上游', '中游', '下游', '企业', '公司', '集团', '材料', '关键部件', '零部件', '分系统', '部件', '装备', '设备', '仪器', '系统', '配套', '制造', '服务', '应用服务', '产品', '研发', '生产', '建设', '运营', '运行', '应用', '发展', '项目', '能力', '循环', '控制', '转化', 'AI', '聚变', '碱性', '高压气态', '液态', '有机液态', '测试', '气化', '运氢', '核心优势', '短板', '本地优势'}
-_SPLIT_NAME = re.compile(r'[、，,；;+]|(?<![A-Za-z0-9])[/／]|[/／](?![A-Za-z0-9])|以及|与|及|和')
+# A size qualifier is part of the product, not another item in a list.
+_LIMIT = r'以[上下内外]'
+_SIZE_UNIT = r'(?:英寸|寸|毫米|厘米|微米|纳米|mm|cm|[μµu]m|nm)'
+_SIZE_PREFIX = re.compile(r'^(?:\d+(?:\.\d+)?|[一二三四五六七八九十两]+)\s*' + _SIZE_UNIT +
+                          r'\s*(?:(?:及|或)?\s*' + _LIMIT + r'\s*)?', re.I)
+_ORPHAN_SIZE = re.compile(r'^(?:英寸|寸|(?:' + _SIZE_UNIT + r'\s*)?(?:及|或)?\s*' + _LIMIT + ')', re.I)
+_SPLIT_NAME = re.compile(r'[、，,；;+]|(?<![A-Za-z0-9])[/／]|[/／](?![A-Za-z0-9])|以及|与|及(?!\s*' + _LIMIT + r')|和')
 _NEGATED = re.compile(r'并非|不是|不具备|不属于|不生产|不制造|不开展|未开展|未生产|未制造|未从事|未建成|未投产|未形成|尚未|没有|不再|已撤回|已取消|否认|无(?:法|相关|此类|该类|实际)|未披露|未明确')
 _PLANNED = re.compile(r'到20\d{2}年|拟|计划|规划|预计|预期|目标|力争|将(?:于|在|要|建设|形成|布局|打造|研制|研发|生产|制造|提供|开展|投入|实现|建成|投产|成为|完成|开工|进一步|持续|重点|加快|支持|推动)|未来|加快|推动|推进|培育|布局|建设|构建|探索|拓展|发展|打造|提升|完善|支持|吸引|鼓励|攻关')
 _UNVERIFIED = re.compile(r'待核|未核|尚需|有望|可能|建议|推测|据称|线索|尚不明确')
@@ -377,7 +383,7 @@ def _topic_supports(name, quote, topic):
 
 _DOCUMENT_NAME = re.compile(r'(?:信息表|登记表|调查表|申请表|填报表|供需表|供应表|需求表|回执|模板|表格|名单|名录)$')
 _CHIP_CONTEXT = re.compile(
-    r'半导体|集成电路|芯片|晶圆|硅片|硅材料|硅微粉|碳化硅|砷化镓|磷化铟|光刻|掩膜|'
+    r'半导体|集成电路|芯片|晶圆|硅片|硅单晶|硅材料|硅微粉|碳化硅|砷化镓|磷化铟|光刻|掩膜|'
     r'电子级|电子材料|电子化学|电子特气|电子胶|先进封装|封装材料|溅射靶材|外延片|物理气相沉积|'
     r'抛光(?:液|垫|片|材料)|晶体衬底|氮化镓|光掩模|光罩|刻蚀|引线框架|键合丝|'
     r'(?<![A-Za-z])(?:PVD|CVD|SOI|CMP|SiC|GaN)(?![A-Za-z])', re.I)
@@ -385,11 +391,14 @@ _CHIP_CONTEXT = re.compile(
 
 def _node_source_supports(name, quote, topic):
     """Use the same product/industry boundary for selection and later attachment."""
+    # Do not certify e.g. an 8-inch wafer from a quoted 18-inch wafer.
+    if name[:1].isdigit() and not re.search(r'(?<![\d.])' + re.escape(name), quote):
+        return False
     if not _topic_supports(name, quote, topic):
         return False
     if not _CHIP_TOPIC.search(topic or ''):
         return True
-    if '硅片' in name and re.search(r'光伏|太阳能', quote):
+    if ('硅片' in name or '硅单晶' in name) and re.search(r'光伏|太阳能', quote):
         # Do not attach a photovoltaic wafer business merely because the
         # same issuer discusses chips in a different clause.
         return any(name in clause and re.search(r'半导体|集成电路|芯片|晶圆|电子级', clause)
@@ -425,6 +434,14 @@ def _literal_names(value, refs, topic):
         return part
     def valid(part):
         core = re.sub(r'[（(][^）)]*[）)]$', '', part).strip()
+        size = _SIZE_PREFIX.match(core)
+        if _ORPHAN_SIZE.match(core) or (core[:1].isdigit() and not size):
+            return False
+        if size:
+            product = core[size.end():].strip()
+            if (len(product) < 2 or product in _GENERIC_NAMES or _ORPHAN_SIZE.match(product)
+                    or not re.search(r'[\u3400-\u9fffA-Za-z]', product)):
+                return False
         # DC/DC and AC/DC are complete technical names, not enumerations.
         # A selected half adjacent to a slash is not an independent noun.
         complete = any(any((match.start() == 0 or row['quote'][match.start()-1] not in '/／'
@@ -437,7 +454,7 @@ def _literal_names(value, refs, topic):
                 or core in _GENERIC_NAMES or core in {'解决方案', '整体解决方案', '终端应用', '应用场景'}
                 or _DOCUMENT_NAME.search(core) or _BAD_NAME.search(part) or _METRIC_NAME.search(core) or '等' in part
                 or re.search(r'(?:公司|集团|委员会|管理局|政府|管委会|研究院|大学)$', part)
-                or re.search(r'本地|优势|短板|不存在|没有|未|拟|计划|将于|力争|保证|全国第|^\d|^已(?:经|建成|投产)', part)
+                or re.search(r'本地|优势|短板|不存在|没有|未|拟|计划|将于|力争|保证|全国第|^已(?:经|建成|投产)', part)
                 or not complete):
             return False
         if re.search(r'(?:辅助|关键|相关|高端|高性能|高可靠|气态|液态)$', core) and classify_node(part, topic)['lane'] == '待归类':

@@ -97,13 +97,9 @@ def city_targets(graph, assessment, findings, context):
         group['priority'] = min(group['priority'], 0 if risk else 1 if local else 2)
     # Round-robin order within each priority band comes from select_node_targets.
     selected = []
-    for number, group in enumerate(sorted(groups.values(), key=lambda g: g['priority'])):
+    for group in sorted(groups.values(), key=lambda g: g['priority']):
         companies = group.pop('companies')
         group.pop('priority')
-        if number >= 12:
-            for member in group['members']:
-                nodes[member['id']]['research_status'] = 'deferred'
-            continue
         if len(companies) == 1:
             group['public_company'] = next(iter(companies))
         selected.append(group)
@@ -165,8 +161,21 @@ def annotate_research(graph, findings):
             elif status == 'ready' and (batch.get('discarded_evidence_count') or batch.get('errors')):
                 status = 'partial'
             node['research_status'] = status
+    # Only count retained, revalidated, newly added excerpts attached to the
+    # specific product. Batch completion is independent of evidence coverage.
+    new_ids = set(findings.get('_node_supplement_ids', ()))
+    hits, city_hits = set(), set()
+    for key, node in nodes.items():
+        # attach_source_statements has already rebuilt the bound sources.
+        for row in node.get('sources', []):
+            if row.get('id') in new_ids:
+                hits.add(key)
+                if row.get('source_scope') == 'city_related':
+                    city_hits.add(key)
     summary['coverage'] = {
         'total': len(nodes),
+        'new_originals': len(hits),
+        'city_related_originals': len(city_hits),
         'completed': sum(n.get('research_status') == 'ready' for n in nodes.values()),
         'deferred': sum(n.get('research_status') == 'deferred' for n in nodes.values()),
         'existing': sum(n.get('research_status') == 'existing' for n in nodes.values()),
@@ -208,6 +217,8 @@ def merge_node_research(base, extra, targets, *, max_new=None):
                 rows.setdefault(row['id'], copy.deepcopy(row))
         cap = MAX_MERGED_EVIDENCE if max_new is None else min(MAX_MERGED_EVIDENCE, len(old_ids) + max_new)
         retained = list(rows.values())[:cap]
+        if max_new is not None:
+            merged.setdefault('_node_supplement_ids', []).extend(row['id'] for row in retained if row['id'] not in old_ids)
         batch['new_evidence_count'] = len(set(rows) - old_ids)
         batch['retained_new_evidence_count'] = sum(row['id'] not in old_ids for row in retained)
         batch['discarded_evidence_count'] = max(0, len(rows) - len(retained))

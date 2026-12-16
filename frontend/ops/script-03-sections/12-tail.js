@@ -3125,7 +3125,13 @@ function chainPendingCheck(node,lane){
   if(['source_binding_failed','review_rejected'].indexOf(status)>=0)return ['依据未通过核验','核对原文中的主体、产品和时间是否与判断一致。'];
   if(!cited)return ['产品待核','核对原文中的产品名称和规格是否对应此环节。'];
   if(node.negated===true)return ['原文有限定','检查否定或排除表述涉及的产品、主体和有效期。'];
-  if(d.evidence_state==='industry_background')return ['行业背景','查找本地生产企业、实际厂址或采购方的记录。'];
+  if(d.evidence_state==='industry_background'){
+    // The layout already shows the evidence state, so its badge names the check.
+    if(lane==='上游')return ['行业背景','查找本地供应商，核对产品规格、采购来源和供货记录。','核对供应商'];
+    if(lane==='中游')return ['行业背景','核实本地生产主体和实际厂址，查找投产时间、产量和良率记录。','核对生产'];
+    if(lane==='下游')return ['行业背景','查找本地采购方，核对采购订单、实际用量和应用场景。','核对采购'];
+    return ['行业背景','查找本地生产企业、实际厂址或采购方的记录。'];
+  }
   if(d.evidence_state==='local_lead')return ['本地线索待核','核对相关企业的生产地点、产品规格和交付凭证。'];
   if(d.evidence_state==='review_failed')return ['阶段待核','核对项目进度与原文，区分计划、试产和实际交付。'];
   if(node.status==='planned')return ['项目进展待核','核实项目是否开工、投产，是否已有实际交付。'];
@@ -3135,7 +3141,34 @@ function chainPendingCheck(node,lane){
   return ['供需待核','核对本地供给、实际需求及适用的比较基准。'];
 }
 
-function chainNodeCardHtml(node,lane,allUnrated){
+function chainPendingGaps(node){
+  if(chainMaterialKind(node.name)!=='specific')return [];
+  var j=node.assessment&&node.assessment.judgment;
+  return (j&&Array.isArray(j.missing)?j.missing:[]).filter(function(item){
+    return typeof item==='string'&&item.trim()&&item.length<=100&&!/原文事实|缺少可核查原文/.test(item);
+  });
+}
+
+function chainRepeatedGap(nodes){
+  var counts=new Map(),total=0;
+  nodes.forEach(function(node){
+    var first=chainPendingGaps(node)[0];
+    if(first){counts.set(first,(counts.get(first)||0)+1);total++;}
+  });
+  return Array.from(counts.keys()).find(function(gap){return counts.get(gap)>=3&&counts.get(gap)*2>total;});
+}
+
+function chainPendingGap(node,lane,repeated){
+  var gaps=chainPendingGaps(node),first=gaps[0];
+  if(!repeated||first!==repeated||gaps.length<2||(node.development_analysis||{}).delivery_risk===true)return first;
+  // Only select labels actually returned for this node by chain_weakness._MISSING_EVIDENCE.
+  var priorities=lane==='上游'?['供应商分布及采购来源','产品规格和验证记录','生产主体和实际厂址','供货、交付和签收记录']:
+    lane==='中游'?['投产时间、实际产量和良率记录','生产主体和实际厂址','产品规格和验证记录','供货、交付和签收记录']:
+    lane==='下游'?['采购方、订单和实际用量','产品规格和验证记录','同口径的供需比较数据','供货、交付和签收记录']:[];
+  return priorities.find(function(label){return gaps.indexOf(label)>=0;})||first;
+}
+
+function chainNodeCardHtml(node,lane,allUnrated,repeated){
   var view=chainAssessmentView(node.assessment),policyContext=view.actual&&node.assessment.judgment.policy_context&&node.assessment.judgment.policy_context.length,basisTags={local_gap:'本地短板',local_capability:'本地基础',local_plan:'规划培育',industry_risk:'行业风险'};
   var nature=view.reasoning?view.basisLabel:view.judgment&&Object.prototype.hasOwnProperty.call(basisTags,view.basis)?basisTags[view.basis]:'';
   var classification=node.classification&&typeof node.classification==='object'?node.classification:{},reason=classification.why||classification.reason;
@@ -3143,11 +3176,8 @@ function chainNodeCardHtml(node,lane,allUnrated){
   var pending=view.actual&&view.level==='unknown',check=pending?chainPendingCheck(node,lane):null;
   var gap='';
   if(pending){
-    var j=node.assessment.judgment;
-    var missing=(Array.isArray(j.missing)?j.missing:[]).find(function(item){
-      return typeof item==='string'&&item.trim()&&item.length<=100&&!/原文事实|缺少可核查原文/.test(item);
-    });
-    if(missing&&chainMaterialKind(node.name)==='specific')gap='<p class="chain-pending-gap">待核实项 · '+escapeChainText(missing)+'</p>';
+    var missing=chainPendingGap(node,lane,repeated);
+    if(missing)gap='<p class="chain-pending-gap">待核实项 · '+escapeChainText(missing)+'</p>';
   }
   return '<div class="industry-chain-node judgment-'+view.level+'" style="align-self:start;min-width:0;background:'+view.card+';border:1px solid '+view.border+';border-top:3px solid '+view.border+';border-radius:9px;padding:13px 12px;text-align:left;overflow-wrap:anywhere">'+
     '<div class="chain-node-name" style="font-size:13px;font-weight:700;line-height:1.6;color:#304e68">'+escapeChainText(node.name||'未命名材料项')+'</div>'+
@@ -3176,6 +3206,7 @@ function _renderRichChain(topic, segments, recs, p, unclassified, status, eviden
   h+='<details class="industry-chain-notice" style="padding:8px 18px;margin:0;color:#8798a6;font-size:10px;line-height:1.8"><summary style="cursor:pointer">图谱范围与分类口径</summary><p style="margin:5px 0">本次资料中的代表环节，非完整行业清单。内容未独立核实；规划不代表已落地，分类不代表本地能力。'+(notice?'<br>'+notice:'')+(taxonomy.description?'<br>分类口径：'+escapeChainText(taxonomy.description):'')+'</p></details>';
   h+=chainAssessmentPanel(evidence.assessment,nodes,unclassified.length);
   var actual=chainAssessmentView(evidence.assessment).actual,allUnrated=actual&&chainAllUnrated(nodes);
+  var repeated=allUnrated?chainRepeatedGap(nodes):null;
   if(actual){
     segments=segments.map(function(segment){return Object.assign({},segment,{nodes:(segment.nodes||[]).slice().sort(function(a,b){var ranks={weak:0,mid:1,strong:2,unknown:3};return ranks[chainAssessmentView(a.assessment).level]-ranks[chainAssessmentView(b.assessment).level];})});});
     if(!allUnrated&&nodes.some(function(node){return chainAssessmentView(node.assessment).level==='unknown';}))h+='<p style="margin:0 18px 10px;font-size:11px;color:#60798b">已归类的待核节点保留在对应泳道，以灰色显示；尚不能评价不等于薄弱，也不能据此推断现实缺失。</p>';
@@ -3183,7 +3214,7 @@ function _renderRichChain(topic, segments, recs, p, unclassified, status, eviden
   h+='<div class="industry-chain-body" style="padding:16px;display:flex;flex-direction:column;gap:14px;background:#f8fafc">';
   ['上游','中游','下游'].forEach(function(name){var segment=segments.find(function(item){return item.seg===name;})||{nodes:[]};
     h+='<div class="industry-chain-row chain-assessment-lane"><h3 class="chain-assessment-heading"><span>'+name+'</span><small>'+segment.nodes.length+' 项</small></h3><div class="industry-chain-nodes">'+
-      ((segment.nodes||[]).length?segment.nodes.map(function(node){return chainNodeCardHtml(node,name,allUnrated);}).join(''):'<div style="padding:18px;border:1px dashed #cbd5e1;border-radius:8px;font-size:12px;color:#64748b">资料待补：当前材料不足以说明该分组的环节，不能据此判断不存在。</div>')+'</div></div>';
+      ((segment.nodes||[]).length?segment.nodes.map(function(node){return chainNodeCardHtml(node,name,allUnrated,repeated);}).join(''):'<div style="padding:18px;border:1px dashed #cbd5e1;border-radius:8px;font-size:12px;color:#64748b">资料待补：当前材料不足以说明该分组的环节，不能据此判断不存在。</div>')+'</div></div>';
   });
   if(unclassified.length)h+='<section class="industry-chain-unclassified" style="padding:14px;border:1px dashed #cbd5e1;border-radius:8px"><strong style="font-size:13px">尚未分类的材料项</strong><p style="font-size:12px;color:#64748b">现有材料不足以确定其产业环节，保留原文供核对。</p><div style="display:grid;align-items:start;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px">'+unclassified.map(function(node){return chainNodeCardHtml(node,'',allUnrated);}).join('')+'</div></section>';
   return h+'</div></section>';
@@ -3333,7 +3364,7 @@ function chainLayoutNodeHtml(node,index,allUnrated,lane){
   var excerpt=chainLayoutExcerpt(selected?selected.quote:info.excerpt,node.name);
   var check=allUnrated&&info.ratingLevel==='unknown'?chainPendingCheck(node,lane):null;
   return '<button type="button" class="chain-layout-node'+(info.assessed?'':' is-sparse')+'" data-chain-rating="'+info.ratingLevel+'" onclick="openChainLayoutNode(this,'+index+')" aria-haspopup="dialog" aria-expanded="false" aria-label="查看'+escapeChainText(node.name)+'的依据，薄弱评价：'+info.ratingLabel+'">'+
-    '<span class="chain-layout-node-heading"><span class="chain-layout-node-name">'+escapeChainText(node.name)+'</span><span class="chain-layout-rating">'+(check?check[0]:info.ratingLabel)+'</span></span>'+
+    '<span class="chain-layout-node-heading"><span class="chain-layout-node-name">'+escapeChainText(node.name)+'</span><span class="chain-layout-rating">'+(check?check[2]||check[0]:info.ratingLabel)+'</span></span>'+
     chainStageHtml(node,info,false)+chainNodeEvidenceHtml(node)+
     (info.companies.length?'<span class="chain-layout-entity">关联企业：'+info.companies.map(escapeChainText).join('、')+'</span>':'')+
     (excerpt?'<span class="chain-layout-node-summary"><span class="chain-layout-quote-label">'+(excerpt===info.excerpt?'原文':'原文节选')+'</span>'+escapeChainText(excerpt)+'</span>':'')+
@@ -3385,9 +3416,23 @@ function chainLayoutMetaHtml(evidence,status,count,unclassifiedCount){
       var value=counts[pair[0]];
       if(Number.isInteger(value)&&value>0&&value<=count)summary.push(pair[1]+' '+value+' 项');
     });
+    var originals=counts.new_originals,localOriginals=counts.city_related_originals;
+    if(Number.isInteger(originals)&&originals>=0&&originals<=count){
+      summary.push('命中新原文 '+originals+' 项');
+      if(Number.isInteger(localOriginals)&&localOriginals>=0&&localOriginals<=originals){
+        summary.push('其中含本地线索 '+localOriginals+' 项','本地关联不代表实际供货');
+      }
+    }
     if(summary.length)supplementLabel='节点专项调研';
   }
-  var errorMessages=errors.map(function(error){return typeof error==='string'?error:error&&typeof error.message==='string'?error.message:error&&typeof error.code==='string'?error.code:'';}).filter(Boolean);
+  var errorMessages=new Map();
+  errors.forEach(function(error){
+    var message=typeof error==='string'?error:error&&typeof error.message==='string'?error.message:'';
+    message=message.trim()||(error&&typeof error.code==='string'&&error.code.trim())||'未提供错误说明';
+    errorMessages.set(message,(errorMessages.get(message)||0)+1);
+  });
+  var errorItems=[];
+  errorMessages.forEach(function(times,message){errorItems.push('<li>'+escapeChainText(message)+' · 出现 '+times+' 次</li>');});
   var time=typeof evidence.generatedAt==='number'?new Date(evidence.generatedAt):null;
   var date=time&&Number.isFinite(time.getTime())?chainAssessmentDate(time.toISOString(),true):'';
   return '<div class="chain-layout-context"><div class="chain-layout-context-row"><strong>'+label+'</strong><span>'+research+'</span>'+(supplementLabel?'<span>'+supplementLabel+'</span>':'')+(unfinished?'<span>未完成 '+unfinished+' 组</span>':'')+(errors.length?'<span>错误记录 '+errors.length+' 条</span>':'')+(date?'<span>图谱生成：'+escapeChainText(date)+'</span>':'')+'</div>'+
@@ -3395,7 +3440,7 @@ function chainLayoutMetaHtml(evidence,status,count,unclassifiedCount){
     (sourceOnly?'<p class="chain-source-only">本次仅按可追溯的归档原文整理环节；公开调研或模型整理未完成，未作新的强弱评价。</p>':'')+
     '<p>范围：当前方向、本次取得的材料；不是完整产业清单，不能据此推断现实缺失。</p>'+
     (chainLayoutText(taxonomy.description)?'<p>分类口径'+(chainLayoutText(taxonomy.label)?'（'+escapeChainText(taxonomy.label)+'）':'')+'：'+escapeChainText(taxonomy.description)+'</p>':'')+
-    (chainLayoutText(coverage.meaning)?'<p>'+escapeChainText(coverage.meaning)+'</p>':'')+(errorMessages.length?'<details class="chain-layout-research-errors"><summary>查看补充核验记录</summary><ul>'+errorMessages.map(function(message){return '<li>'+escapeChainText(message)+'</li>';}).join('')+'</ul></details>':'')+'</div>';
+    (chainLayoutText(coverage.meaning)?'<p>'+escapeChainText(coverage.meaning)+'</p>':'')+(errorItems.length?'<details class="chain-layout-research-errors"><summary>查看补充核验记录'+(errorItems.length<errors.length?'（同文合并，原始记录 '+errors.length+' 条）':'')+'</summary><ul>'+errorItems.join('')+'</ul></details>':'')+'</div>';
 }
 function chainExplorerHtml(topic,segments,recs,p,unclassified,status,evidence){
   evidence=evidence||{};
