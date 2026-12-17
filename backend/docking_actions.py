@@ -154,6 +154,9 @@ def _response(state, principal, key, created):
               'project': copy.deepcopy(visible['PROJECTS'][key]),
               'logs': copy.deepcopy((visible.get('DOCK_LOGS') or {}).get(key, []))}
     demands = [row for row in visible.get('DEMANDS', []) if isinstance(row, dict) and row.get('projKey') == key]
+    if principal.get('scope') == 'admin':
+        result['enterpriseUpdates'] = [row for row in visible.get('OPS_ENT', [])
+                                       if any(link.get('projectKey') == key for link in row.get('demandLinks', []))]
     if len(demands) == 1:
         result['demand'] = copy.deepcopy(demands[0])
     return result
@@ -356,6 +359,8 @@ def apply_docking_action(body, state, principal, *, now=None):
     project.update(updates)
     if verification is not None:
         clue['verificationRequest'] = verification
+    from .enterprise_links import refresh_enterprise_links
+    refresh_enterprise_links(state)
     return _response(state, principal, key, True)
 
 

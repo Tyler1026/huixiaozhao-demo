@@ -144,3 +144,96 @@ test('a server read started before an import cannot overwrite the new batch on l
   await read;
   assert.equal(h.ctx.OPS_ENT.length,1);assert.equal(h.ctx.OPS_ENT[0].name,'新导入企业');
 });
+
+function linkedProfile() {
+  return {id:'customer-1',name:'测试企业',tags:['光刻胶','<业务>'],linkedOnly:true,entityRevision:'first',
+    demandLinks:[{projectKey:'target',clueId:'clue-1',city:'苏州',source:'manual_entry',demandTitle:'材料招引',
+      owner:'负责人甲',verificationStatus:'completed',verificationOutcome:'further_contact',contactCount:1,
+      events:[{kind:'contact_log',ts:1720000000000,note:'<私有记录>'}]}]};
+}
+
+test('enterprise flow is searchable and escaped and pending profiles cannot be pushed or scanned',async()=>{
+  const {ctx}=await boot();
+  const profile=linkedProfile();
+  ctx.OPS_ENT=[profile,{id:'second',name:profile.name}];
+  for(const query of ['苏州','光刻胶','负责人甲','材料招引','具备进一步对接条件']){
+    ctx._opsEntQ=query;
+    assert.equal(ctx.opsEntFilter(ctx.OPS_ENT).length,1);
+  }
+  const html=ctx.opsEnterpriseResults();
+  assert.match(html,/待认领/);
+  assert.match(html,/已反馈 · 具备进一步对接条件/);
+  assert.match(html,/&lt;私有记录&gt;/);
+  assert.doesNotMatch(html,/<私有记录>|<业务>|opsEntManualPushModal|opsEntScanOne/);
+  for(const filter of ['completed','contacts','unclaimed'])assert.equal(ctx.opsEnterpriseFilterMatches(profile,filter),true);
+  for(const filter of ['active','delivered'])assert.equal(ctx.opsEnterpriseFilterMatches(profile,filter),false);
+  profile.linkedOnly=false;profile.promotedAt=1;
+  assert.match(ctx.opsEnterpriseResults(),/已认领/);
+  assert.doesNotMatch(ctx.opsEnterpriseResults(),/待扫描/);
+});
+
+test('enterprise links require the exact project and clue even for duplicate names',async()=>{
+  const {ctx}=await boot();
+  const opened=[];
+  ctx.opsGo=value=>opened.push(value);
+  ctx.PROJECTS={target:{isDemand:true,submissionState:'submitted',city:'甲',demandTitle:'项目甲',clues:[{id:'c1',name:'同名'}]},
+    sibling:{isDemand:true,submissionState:'submitted',city:'甲',demandTitle:'项目乙',clues:[{id:'c2',name:'同名'}]}};
+  assert.equal(ctx.opsEnterpriseOpenProject('target','c2'),false);
+  assert.equal(ctx.opsEnterpriseOpenProject('sibling','c2'),true);
+  assert.deepEqual(opened,['demands']);
+  assert.equal(ctx.OPS_UI.demands.query,'项目乙');
+  assert.equal(ctx.__opsProjOpen.sibling,true);
+});
+
+test('claim targets one reviewed same-name file, waits for readback and ignores double clicks',async()=>{
+  const {ctx,calls,toasts,responder}=await boot();
+  const profile=linkedProfile(), target={id:'existing',name:profile.name,tags:['原标签']};
+  ctx.OPS_ENT=[profile,target];
+  const nodes={entFlowChoice:{value:''},entFlowError:{},entFlowSave:{}};
+  ctx.document.getElementById=id=>nodes[id]||null;
+  ctx.openModal=()=>{};ctx.closeModal=()=>{};
+  ctx.opsEnterpriseClaim(0);
+  assert.equal(await ctx.opsConfirmEnterpriseClaim(),false);
+  assert.match(nodes.entFlowError.textContent,/同名/);
+  assert.equal(calls.length,0);
+  nodes.entFlowChoice.value='0';
+  target.region='已修改';
+  assert.equal(await ctx.opsConfirmEnterpriseClaim(),false);
+  assert.equal(calls.length,0);
+  ctx.opsEnterpriseClaim(0);
+  ctx.restoreFromServer=async()=>{ctx.OPS_ENT=[{...target,demandLinks:profile.demandLinks}];return true;};
+  let finish;responder(()=>new Promise(resolve=>{finish=resolve;}));
+  const pending=ctx.opsConfirmEnterpriseClaim();
+  assert.equal(await ctx.opsConfirmEnterpriseClaim(),false);
+  assert.equal(calls.length,1);assert.deepEqual(toasts,[]);
+  const input=calls[0].body.OPS_ENT;
+  assert.equal(input.length,1);assert.equal(input[0].promoteTargetId,target.id);
+  assert.equal(input[0].promoteConfirmed,true);assert.equal(input[0].linkedOnly,false);
+  assert.equal(Object.hasOwn(input[0],'demandLinks'),false);
+  finish({ok:true});assert.equal(await pending,true);
+  assert.match(toasts.at(-1),/已认领/);
+  assert.deepEqual(ctx.OPS_ENT[0].tags,['原标签']);
+});
+
+test('no success if a claim was acknowledged without the corresponding persisted link',async()=>{
+  const {ctx,toasts}=await boot();
+  const profile=linkedProfile();
+  ctx.OPS_ENT=[profile];ctx.openModal=()=>{};ctx.closeModal=()=>{};
+  ctx.opsEnterpriseClaim(0);
+  ctx.restoreFromServer=async()=>{ctx.OPS_ENT=[{...profile,linkedOnly:false,demandLinks:[]}];return true;};
+  assert.equal(await ctx.opsConfirmEnterpriseClaim(),false);
+  assert.match(toasts.at(-1),/未读到/);
+});
+
+test('admin workflow receipt updates only its linked enterprise, preserving newer edits and deletions',async()=>{
+  const {ctx}=await boot();
+  const row=linkedProfile(), other={...row,id:'second',entityRevision:'newer'};
+  ctx.OPS_ENT=[row,other];ctx.DELETED_OPS_ENT=['deleted'];
+  const latest={...row,demandLinks:[{...row.demandLinks[0],contactCount:2}]};
+  const receipt={projectKey:'target',enterpriseUpdates:[latest,{...latest,id:'second'},{...latest,id:'deleted'},
+    {...latest,id:'sibling',demandLinks:[{...latest.demandLinks[0],projectKey:'unrelated'}]}]};
+  ctx.AUTH.scope='member';ctx.opsEnterpriseReceipt(receipt);assert.equal(ctx.OPS_ENT[0],row);
+  ctx.AUTH.scope='admin';ctx.opsEnterpriseReceipt(receipt);
+  assert.equal(ctx.OPS_ENT.length,2);
+  assert.equal(ctx.OPS_ENT[0],latest);assert.equal(ctx.OPS_ENT[1],other);
+});

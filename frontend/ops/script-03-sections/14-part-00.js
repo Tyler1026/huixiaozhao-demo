@@ -22,7 +22,7 @@ function persist(){
       REPORT_HISTORY:REPORT_HISTORY,
       PENDING_CONFIRMS:PENDING_CONFIRMS,
       DOCK_LOGS:DOCK_LOGS,
-      OPS_ENT:OPS_ENT,
+      OPS_ENT:typeof opsEnterpriseInput==='function'?OPS_ENT.map(opsEnterpriseInput):OPS_ENT,
       DELETED_OPS_ENT:window.DELETED_OPS_ENT||[],
       DEMANDS:DEMANDS,
       REPORT_REQUESTS:REPORT_REQUESTS,

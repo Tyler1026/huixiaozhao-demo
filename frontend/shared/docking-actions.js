@@ -327,6 +327,7 @@ async function dockingSendWorkflow(body){
     if(incoming.stageVersion>=Number(project.stageVersion||0)){project.stage=incoming.stage;project.stageVersion=incoming.stageVersion;project.stageLog=JSON.parse(JSON.stringify(incoming.stageLog||[]));if(incoming.stageByTopic)project.stageByTopic=JSON.parse(JSON.stringify(incoming.stageByTopic));}
   }
   if(typeof DOCK_LOGS==='undefined'||!DOCK_LOGS)DOCK_LOGS={};DOCK_LOGS[context.key]=dockingMergeLogRecords(context.key,result.logs);
+  if(typeof opsEnterpriseReceipt==='function')opsEnterpriseReceipt(result);
   try{if(typeof persist==='function')persist();}catch(_){}
   return result;
 }

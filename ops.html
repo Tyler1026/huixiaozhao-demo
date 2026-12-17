@@ -2302,6 +2302,31 @@ body.ops-mode .modal-layer.funnel-review-layer{padding:28px}
 .cp-profile .cp-coverage figcaption{font-size:12px;font-weight:600;color:#4e6683;margin-bottom:12px}.cp-profile .cp-coverage figcaption span{font-size:10.5px;font-weight:400;color:#8998ab;margin-left:8px}
 .cp-profile .cp-coverage-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px 24px}.cp-profile .cp-coverage-grid>div{display:grid;grid-template-columns:1fr auto;gap:5px;font-size:11px;color:#74869c}.cp-profile .cp-coverage-grid b{font-size:10.5px;font-weight:500;color:#5c7799}.cp-profile .cp-coverage-grid i{grid-column:1/-1;height:5px;border-radius:6px;background:#e7edf6;overflow:hidden}.cp-profile .cp-coverage-grid em{display:block;height:100%;background:#91adcf;border-radius:6px}
 @media(max-width:760px){.cp-profile .cp-coverage-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 18px}}
+.ent-flow-filters{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:10px 18px;background:#fff;border:1px solid #e5eaf2;border-top:0;border-radius:0 0 12px 12px}
+.ent-flow-filters button,.ent-flow-open{font:inherit;font-size:12px;color:#50637c;background:transparent;border:0;padding:7px 10px;cursor:pointer;border-radius:7px}
+.ent-flow-filters button[aria-pressed=true],.ent-flow-filters button:hover,.ent-flow-open:hover{color:#184cc4;background:#edf4ff}
+.ent-flow-filters b{margin-left:3px;font-weight:600;font-variant-numeric:tabular-nums}
+.ent-flow{display:grid;gap:10px;margin:14px 0 0;min-width:0}
+.ent-flow-link,.ent-flow-review{font-size:12px;line-height:1.65;overflow-wrap:anywhere;background:#f7faff;border:1px solid #e2ebf8;padding:13px 15px;border-radius:10px;color:#385276}
+.ent-flow-title,.ent-flow-link li>div{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.ent-flow-title strong{font-size:13px;color:#213d62}
+.ent-flow-open{color:#2259c5;white-space:nowrap;flex-shrink:0;padding:3px 5px}
+.ent-flow-meta,.ent-flow-link li span{color:#5b6e87}
+.ent-flow-status{display:inline-block;border-radius:6px;background:#fff1d5;color:#805217;padding:2px 7px;margin-top:6px}
+.ent-flow-status.is-complete{background:#e1f4ec;color:#1c6853}
+.ent-flow-link p{margin:6px 0;white-space:pre-wrap}
+.ent-flow-link details{border-top:1px solid #e2ebf8;padding-top:8px;margin-top:10px}
+.ent-flow-link summary{cursor:pointer;color:#305998;font-weight:550}
+.ent-flow-link ol{list-style:none;margin:8px 0 0;padding:0 3px 0 12px;border-left:2px solid #d2e2f8;max-height:340px;overflow-y:auto}
+.ent-flow-link li{padding:6px 0}
+.ent-flow-link li>div{flex-wrap:wrap;gap:2px 8px}
+.ent-flow-review{font-size:14px;margin-bottom:16px}
+.ent-flow-review select{display:block;width:100%;padding:8px;margin-top:8px;color:#244264;border:1px solid #ccdcef;background:white;border-radius:6px}
+.ent-flow-error{color:#b42318;white-space:pre-wrap;font-size:13px}
+.hxz-enterprise-card{overflow-wrap:anywhere}
+.hxz-enterprise-actions{margin-top:auto}
+.hxz-enterprise-card>.ent-flow+.hxz-enterprise-actions{margin-top:14px}
+@media(max-width:760px){.ent-flow-filters{padding:10px}.ent-flow-title{flex-wrap:wrap;gap:3px}}
 /* Both portals use the same bounded, responsive long-term material form. */
 #modalLayer.material-save-layer .modal{width:760px;max-width:calc(100vw - 32px);max-height:calc(100dvh - 32px);display:flex;flex-direction:column;overflow:hidden}
 #modalLayer.material-save-layer .modal>header,#modalLayer.material-save-layer .modal>footer{flex-shrink:0}
@@ -6293,6 +6318,7 @@ async function dockingSendWorkflow(body){
     if(incoming.stageVersion>=Number(project.stageVersion||0)){project.stage=incoming.stage;project.stageVersion=incoming.stageVersion;project.stageLog=JSON.parse(JSON.stringify(incoming.stageLog||[]));if(incoming.stageByTopic)project.stageByTopic=JSON.parse(JSON.stringify(incoming.stageByTopic));}
   }
   if(typeof DOCK_LOGS==='undefined'||!DOCK_LOGS)DOCK_LOGS={};DOCK_LOGS[context.key]=dockingMergeLogRecords(context.key,result.logs);
+  if(typeof opsEnterpriseReceipt==='function')opsEnterpriseReceipt(result);
   try{if(typeof persist==='function')persist();}catch(_){}
   return result;
 }
@@ -6373,7 +6399,7 @@ function confirmFunnelReview(projKey,n){
   confirmFunnelReview.pending=true;
   fetch('/api/funnel-review-push',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
   .then(function(resp){return resp.json().then(function(data){if(!resp.ok||!data.ok)throw new Error(data.message||'未保存，请重试');return data;});})
-  .then(function(data){if(pushFunnelTopToGov.review===review){closeModal();pushFunnelTopToGov.review=null;}toast('已推送 '+data.added.length+' 家人工待核线索；投资意向仍未知'+(data.skipped.length?'，跳过 '+data.skipped.length+' 家重复或已移除企业':''));if(typeof restoreFromServer==='function')restoreFromServer(function(){render();});})
+  .then(function(data){if(pushFunnelTopToGov.review===review){closeModal();pushFunnelTopToGov.review=null;}toast(typeof opsFunnelPushMessage==='function'?opsFunnelPushMessage(data):(data.added.length?'已推送 '+data.added.length+' 家，投资意向仍待核实':'本次未新增推送'));if(typeof restoreFromServer==='function')restoreFromServer(function(){render();});})
   .catch(function(e){fail(e.message);})
   .then(function(){confirmFunnelReview.pending=false;});
 }
@@ -6419,6 +6445,7 @@ function funnelReviewAnchorChange(i){
 
 function resourceReviewChooseProject(resourceIds){
   if(!Array.isArray(resourceIds)||!resourceIds.length||resourceIds.some(function(id){return !id;})){toast('请先保存有唯一编号的资源企业');return;}
+  if(resourceIds.some(function(id){return OPS_ENT.some(function(e){return e.linkedOnly&&String(e.id)===String(id);});})){toast('请先核对并认领企业，再选择其他需求。');return;}
   var ids=resourceIds.map(String),keys=Object.keys(PROJECTS).filter(function(k){return PROJECTS[k]&&PROJECTS[k].isDemand&&PROJECTS[k].topic;});
   resourceReviewChooseProject.selection={ids:ids,keys:keys};
   var labels=keys.map(function(k){var p=PROJECTS[k];return [p.city,industryDemandProjectTitle(p)].filter(Boolean).join(' / ');});
@@ -6435,7 +6462,7 @@ function resourceReviewStartFromSelection(){
 }
 function resourceReviewChooseResources(key){
   if(!PROJECTS[key]){toast('请选择确切项目');return;}
-  var rows=(typeof OPS_ENT!=='undefined'?OPS_ENT:[]).filter(function(e){return e&&e.id&&e.name;});
+  var rows=(typeof OPS_ENT!=='undefined'?OPS_ENT:[]).filter(function(e){return e&&!e.linkedOnly&&e.id&&e.name;});
   resourceReviewChooseResources.selection={key:key,ids:rows.map(function(e){return String(e.id);})};
   var list=rows.map(function(e,i){return '<label style="display:block;margin:8px 0"><input id="resourceReviewPick-'+i+'" type="checkbox"> '+_authEscape(e.name)+'</label>';}).join('');
   openModal('选择要逐家复核的资源企业','<p>'+_authEscape((PROJECTS[key].city||'')+' / '+PROJECTS[key].topic)+'。每次最多选择8家，不默认勾选；缺少当前工作区原文的企业不能推送。</p>'+list,
@@ -6749,16 +6776,22 @@ function showFunnelPyramid(k){
   var p=PROJECTS[k]||{}; var fn=p.funnel;
   if(fn&&fn.evidence_contract!=='saved-excerpts-v1'){toast('旧材料清单未核对来源，请重新分析');return;}
   if(!fn||!fn.companies||!fn.companies.length){ toast('暂无漏斗数据'); return; }
-  if(fn.companies.some(function(c){return c.ranking_status==='ai_inference';})){
-    openModal('企业匹配排名 · AI研判', '<p>'+_authEscape(fn.notice||'分数用于候选跟进排序；投资意向和企业实力未核实。')+'</p>'+fn.companies.map(function(c,i){return '<section style="padding:12px 0;border-bottom:1px solid #e2e8f0"><strong>#'+(i+1)+' '+_authEscape(c.name)+' · '+_authEscape(c.ranking_score)+'分</strong><p>'+_authEscape(c.score_reason||'')+'</p><p>待核：'+_authEscape(c.verification_gaps||'')+'</p>'+funnelEvidenceLinks(c)+'</section>';}).join(''),'<button class="ghost-button" onclick="closeModal()">关闭</button>');
+  var progress=opsFunnelProgress(k,p),summary=opsFunnelSummary(progress);
+  var ranked=fn.companies.some(function(c){return c.ranking_status==='ai_inference';});
+  if(ranked||fn.companies.some(function(c){return !Number.isFinite(c.fit_score);})){
+    var note=ranked?(fn.notice||'分数用于候选跟进排序；投资意向和企业实力未核实。'):'没有可追溯的综合评分依据，不将未知值当作零分或分为 S/A/B 级。';
+    var rows=fn.companies.map(function(c,i){
+      var score=c.ranking_status==='ai_inference'&&Number.isFinite(c.ranking_score)?c.ranking_score+'分':'评分待核';
+      return '<section style="padding:12px 0;border-bottom:1px solid #e2e8f0;overflow-wrap:anywhere">'+
+        '<strong>#'+(i+1)+' '+_authEscape(c.name)+' · '+score+'</strong> '+opsFunnelBadge(progress.rows[i])+
+        '<p>'+_authEscape(c.score_reason||c.fit||'')+'</p>'+
+        (c.verification_gaps?'<p>初筛待核项　'+_authEscape(c.verification_gaps)+'</p>':'')+funnelEvidenceLinks(c)+'</section>';
+    }).join('');
+    openModal(ranked?'企业匹配排名 · AI研判':'材料待筛选 · 尚未进行事实评分','<p>'+_authEscape(note)+'</p>'+summary+rows,
+      '<button class="ghost-button" onclick="closeModal()">关闭</button>');
     return;
   }
-  if(fn.companies.some(function(c){return c.fit_score==null;})){
-    openModal('材料待筛选 · 尚未进行事实评分','<p>没有可追溯的综合评分依据，不将未知值当作零分或分为 S/A/B 级。</p>'+fn.companies.map(function(c){return '<section><strong>'+_authEscape(c.name)+'</strong><p>'+_authEscape(c.fit||'')+'</p>'+funnelEvidenceLinks(c)+'</section>';}).join(''),'<button class="ghost-button" onclick="closeModal()">关闭</button>');
-    return;
-  }
-
-  var esc=function(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');};
+  var esc=_authEscape;
   var S=[],A=[],B=[];
   fn.companies.forEach(function(c){ var sc=c.fit_score||0; if(sc>=85)S.push(c); else if(sc>=70)A.push(c); else B.push(c); });
   [S,A,B].forEach(function(arr){ arr.sort(function(a,b){return (b.fit_score||0)-(a.fit_score||0);}); });
@@ -6769,9 +6802,9 @@ function showFunnelPyramid(k){
   ];
   var body=tiers.map(function(t){
     var chips = t.list.length ? t.list.map(function(c){
-      return '<span title="'+esc((c.region||'')+(c.region?' · ':'')+(c.name||''))+'" style="display:inline-flex;align-items:center;gap:7px;padding:6px 11px;background:#fff;border:1px solid '+t.border+';border-radius:999px;font-size:12px;line-height:1.15;box-shadow:0 1px 2px rgba(11,24,59,.04)">'+
+      return '<span title="'+esc((c.region||'')+(c.region?' · ':'')+(c.name||''))+'" style="display:inline-flex;align-items:center;gap:7px;flex-wrap:wrap;max-width:100%;padding:6px 11px;background:#fff;border:1px solid '+t.border+';border-radius:999px;font-size:12px;line-height:1.15;box-shadow:0 1px 2px rgba(11,24,59,.04)">'+
         '<span style="font-weight:600;color:#0b183b">'+esc(c.name)+'</span>'+
-        '<span style="font-weight:800;color:'+t.accent+'">'+(c.fit_score||0)+'</span>'+
+        '<span style="font-weight:800;color:'+t.accent+'">'+c.fit_score+'</span>'+opsFunnelBadge(progress.rows[fn.companies.indexOf(c)])+
       '</span>';
     }).join('') : '<span style="font-size:12px;color:#b0bac8;padding:2px 4px">该级暂无企业</span>';
     return '<div style="width:'+t.w+'%;margin:0 auto 12px;border:1px solid '+t.border+';border-radius:16px;overflow:hidden;background:'+t.soft+';box-shadow:0 3px 14px rgba(11,24,59,.06);transition:width .2s">'+
@@ -6792,13 +6825,13 @@ function showFunnelPyramid(k){
           '<button onclick="closeFunnelPyramid()" style="flex:0 0 auto;width:32px;height:32px;border:none;background:#f2f4f8;border-radius:9px;font-size:15px;color:#64748b;cursor:pointer;line-height:1">✕</button>'+
         '</div>'+
         '<div style="display:flex;align-items:center;gap:8px;margin-top:11px;flex-wrap:wrap">'+
-          '<span style="font-size:12px;color:#8492a6">共 '+fn.companies.length+' 家 · 按综合评分自动分级</span>'+
+          '<span style="font-size:12px;color:#8492a6">共 '+fn.companies.length+' 家 · 按业务适配分级，不代表投资意向</span>'+
           '<span style="font-size:11px;font-weight:700;color:#c2740a;background:#fffbeb;border:1px solid #fbe6c0;border-radius:999px;padding:2px 9px">S '+S.length+'</span>'+
           '<span style="font-size:11px;font-weight:700;color:#2f54d6;background:#f0f5ff;border:1px solid #d3ddfb;border-radius:999px;padding:2px 9px">A '+A.length+'</span>'+
           '<span style="font-size:11px;font-weight:700;color:#5c6b7a;background:#f4f6f9;border:1px solid #e3e8ef;border-radius:999px;padding:2px 9px">B '+B.length+'</span>'+
         '</div>'+
       '</div>'+
-      '<div style="padding:22px 24px;overflow:auto;background:linear-gradient(180deg,#fcfdff,#f7f9fc)">'+body+'</div>'+
+      '<div style="padding:22px 24px;overflow:auto;background:linear-gradient(180deg,#fcfdff,#f7f9fc)">'+summary+body+'</div>'+
     '</div>'+
   '</div>';
   if(!document.getElementById('fadeUpStyle')){var st=document.createElement('style');st.id='fadeUpStyle';st.textContent='@keyframes fadeUp{from{opacity:0;transform:translateY(20px)}to{opacity:1;transform:translateY(0)}}@keyframes fspin{to{transform:rotate(360deg)}}.funnelSpin{animation:fspin .8s linear infinite}';document.head.appendChild(st);}
@@ -10066,7 +10099,7 @@ function persist(){
       REPORT_HISTORY:REPORT_HISTORY,
       PENDING_CONFIRMS:PENDING_CONFIRMS,
       DOCK_LOGS:DOCK_LOGS,
-      OPS_ENT:OPS_ENT,
+      OPS_ENT:typeof opsEnterpriseInput==='function'?OPS_ENT.map(opsEnterpriseInput):OPS_ENT,
       DELETED_OPS_ENT:window.DELETED_OPS_ENT||[],
       DEMANDS:DEMANDS,
       REPORT_REQUESTS:REPORT_REQUESTS,
@@ -12393,6 +12426,7 @@ function _authReadSync(response){
 function _authResetView(){
   if(typeof opsSyncReset==='function')opsSyncReset();
   window._opsSyncVersion=null;
+  window._opsEntFlow="all";window._opsEntQ="";window._opsEnterpriseClaim=null;window._opsEnterpriseEdit=null;
   if(typeof materialResetSession==='function')materialResetSession();
   if(typeof workspaceSyncReset==='function')workspaceSyncReset();
   PROJECTS={};USER_PROFILES={};CITY_ACCOUNTS={};INVITE_CODES={};REPORT_REQUESTS=[];
@@ -13859,11 +13893,18 @@ function opsDemandSpecificationHtml(item){
 }
 function opsDemands(){
   var state=OPS_UI.demands,cities=Object.create(null);Object.keys(PROJECTS||{}).forEach(function(k){var p=PROJECTS[k];if(p&&p.isDemand===true&&p.city)cities[p.city]=true;});
-  return '<div class="ops-ui-page">'+opsPageHead('招商项目','接收客户的具体需求，明确承办人，处理企业核验并向客户反馈。')+opsReceivingOverview()+'<div class="ops-ui-toolbar"><label class="ops-ui-search">搜索项目<input id="opsDemandSearch" value="'+_authEscape(state.query)+'" placeholder="搜索需求 / 来源方向 / 城市 / 单位" oninput="opsFilterChange(\'demands\',\'query\',this.value)"></label><label class="ops-ui-filter">处理状态<select id="opsDemandStatus" onchange="opsSetReceivingFilter(this.value)">'+[['all','全部状态'],['submitted','待受理'],['processing','处理中'],['needs_info','待客户补充'],['feedback','已反馈']].map(function(item){return '<option value="'+item[0]+'"'+(state.status===item[0]?' selected':'')+'>'+item[1]+'</option>';}).join('')+'</select></label><label class="ops-ui-filter">城市<select id="opsDemandCity" onchange="opsFilterChange(\'demands\',\'city\',this.value)"><option value="">全部城市</option>'+Object.keys(cities).sort().map(function(city){return '<option value="'+_authEscape(city)+'"'+(state.city===city?' selected':'')+'>'+_authEscape(city)+'</option>';}).join('')+'</select></label></div><div id="opsDemandResults">'+opsDemandResults()+'</div></div>';
+  return '<div class="ops-ui-page">'+opsPageHead('招商项目','接收客户的具体需求，明确承办人，处理企业核验并向客户反馈。')+opsReceivingOverview()+'<div class="ops-ui-toolbar"><label class="ops-ui-search">搜索项目<input id="opsDemandSearch" value="'+_authEscape(state.query)+'" placeholder="搜索需求 / 企业名称 / 来源方向 / 城市 / 单位" oninput="opsFilterChange(\'demands\',\'query\',this.value)"></label><label class="ops-ui-filter">处理状态<select id="opsDemandStatus" onchange="opsSetReceivingFilter(this.value)">'+[['all','全部状态'],['submitted','待受理'],['processing','处理中'],['needs_info','待客户补充'],['feedback','已反馈']].map(function(item){return '<option value="'+item[0]+'"'+(state.status===item[0]?' selected':'')+'>'+item[1]+'</option>';}).join('')+'</select></label><label class="ops-ui-filter">城市<select id="opsDemandCity" onchange="opsFilterChange(\'demands\',\'city\',this.value)"><option value="">全部城市</option>'+Object.keys(cities).sort().map(function(city){return '<option value="'+_authEscape(city)+'"'+(state.city===city?' selected':'')+'>'+_authEscape(city)+'</option>';}).join('')+'</select></label></div><div id="opsDemandResults">'+opsDemandResults()+'</div></div>';
 }
 
 /* ══ 招商项目：保留既有项目操作 ══ */
 function opsDemandResults(){
+  var companyHits=Object.create(null);
+  function companyMatches(k,x,q){
+    var clues=typeof opsDemandClues==='function'?opsDemandClues(k,x):x.clues||[];
+    var candidates=x.funnel&&x.funnel.evidence_contract==='saved-excerpts-v1'&&Array.isArray(x.funnel.companies)?x.funnel.companies:[];
+    var names=clues.concat(candidates).map(function(c){return String(c&&c.name||'');});
+    return Array.from(new Set(names.filter(function(name){return name.toLowerCase().indexOf(q)>=0;})));
+  }
   // 管理端（运营方）跨城市查看所有项目
   // 关键修复：只显示「已正式提交招商需求」的子项目。父项目/城市产业分析工作区
   // (如 sz、id==城市名、topic 形如「XX产业链招引」的占位项目) 的 topic 会随政府端
@@ -13874,7 +13915,8 @@ function opsDemandResults(){
     if(x.isDemand!==true)return false;
     if(typeof opsIsSubmittedDemand==='function'&&!opsIsSubmittedDemand(k,x))return false;
     var state=OPS_UI.demands,q=state.query.trim().toLowerCase();
-    return (!state.city||x.city===state.city)&&(!state.status||state.status==='all'||(typeof opsIntakeStatus==='function'&&opsIntakeStatus(x)===state.status))&&(!q||[k,x.city,x.topic,x.demandTitle,x.org,(x.demandSpec||{}).description,(x.demandSpec||{}).conditions,(x.selectedPriority||{}).focus].join(' ').toLowerCase().indexOf(q)>=0);
+    if(q)companyHits[k]=companyMatches(k,x,q);
+    return (!state.city||x.city===state.city)&&(!state.status||state.status==='all'||(typeof opsIntakeStatus==='function'&&opsIntakeStatus(x)===state.status))&&(!q||companyHits[k].length||[k,x.city,x.topic,x.demandTitle,x.org,(x.demandSpec||{}).description,(x.demandSpec||{}).conditions,(x.selectedPriority||{}).focus].join(' ').toLowerCase().indexOf(q)>=0);
   });
 
   if(!projKeys.length)return opsEmpty('暂无符合条件的招商项目','政府端正式提交的招商需求会出现在这里；可调整筛选后再查看。');
@@ -13884,7 +13926,7 @@ function opsDemandResults(){
     var rs = REPORTSTATE[k];
     // 渲染只展示现有数据；企业分析由明确的操作按钮触发。
     var ups = (UPLOADS[k]||[]);
-    var clues = (p.clues||[]);
+    var clues=typeof opsDemandClues==='function'?opsDemandClues(k,p):p.clues||[];
     // 已确认结论：按该项目「当前产业方向」自己确认的待确认事项数统计
     var confirmedCount = 0;
     (function(){
@@ -13909,24 +13951,35 @@ function opsDemandResults(){
     var demand = DEMANDS.find(function(d){return d.projKey===k;});
 
     // 候选线索统计
-    var aiClues  = clues.filter(function(c){return c.status==='ai_scan';});
-    var opsClues = clues.filter(function(c){return c.status==='ops_rec';});
+    var aiClues=p.funnel&&Array.isArray(p.funnel.companies)?p.funnel.companies:[];
     // 资源归属以具体项目为准；同城的其他需求不能共用推送统计。
     function matchesThisProject(m){
       return !!m && m.projKey===k && (!m.city || m.city===p.city);
     }
     var matchedEnts = OPS_ENT.filter(function(e){
-      return (e.matches||[]).some(matchesThisProject);
+      return e&&e.linkedOnly!==true&&Array.isArray(e.matches)&&e.matches.some(matchesThisProject);
     });
     var pushedEnts = matchedEnts.filter(function(e){return (e.matches||[]).some(function(m){return matchesThisProject(m)&&m.pushed===true;});});
     var checking = matchedEnts.filter(function(e){return !(e.matches||[]).some(function(m){return matchesThisProject(m)&&m.pushed===true;});});
 
-    var _pOpen = !!(window.__opsProjOpen && window.__opsProjOpen[k]);
-    return '<div style="background:#fff;border:1.5px solid #e8edf5;border-radius:16px;overflow:hidden;margin-bottom:16px">' +
+    var awaiting=pushedEnts.filter(function(entity){
+      return entity.matches.some(function(match){
+        if(!matchesThisProject(match)||match.pushed!==true)return false;
+        var linked=clues.filter(function(clue){
+          if(match.clueId)return clue.id===match.clueId&&(!clue.sourceResourceId||clue.sourceResourceId===entity.id);
+          return entity.id&&clue.sourceResourceId===entity.id;
+        });
+        var request=linked.length===1&&linked[0].verificationRequest;
+        return !request||request.contract!=='docking-action-v1'||!request.id||request.status!=='completed';
+      });
+    });
+    var _pOpen = !!(window.__opsProjOpen && window.__opsProjOpen[k]),hits=companyHits[k]||[];
+    return '<div data-demand-project-key="'+_authEscape(k)+'" style="background:#fff;border:1.5px solid #e8edf5;border-radius:16px;overflow:hidden;margin-bottom:16px">' +
       // 头部
       '<div onclick="toggleOpsProj(' + _authEscape(JSON.stringify(k)) + ')" style="padding:16px 20px;background:#f8faff;border-bottom:1px solid ' + (_pOpen?'#e8edf5':'transparent') + ';display:flex;align-items:center;gap:12px;cursor:pointer">' +
         '<span style="font-size:12px;color:#1a56db;display:inline-block;transform:rotate(' + (_pOpen?'90':'0') + 'deg);transition:transform .15s">&#9654;</span>' +
-        '<div style="font-size:14px;color:#0b183b;font-weight:700">' + _authEscape(typeof industryDemandProjectTitle==='function'?industryDemandProjectTitle(p):p.topic) + '</div>' +
+        '<div style="font-size:14px;color:#0b183b;font-weight:700">' + _authEscape(typeof industryDemandProjectTitle==='function'?industryDemandProjectTitle(p):p.topic) +
+          (hits.length?'<div class="ops-receiving-help" style="overflow-wrap:anywhere">匹配企业　'+_authEscape(hits.slice(0,3).join('、'))+(hits.length>3?' 等 '+hits.length+' 家':'')+'</div>':'')+'</div>' +
         '<div style="margin-left:auto;text-align:right;display:flex;align-items:center;gap:8px">' +
           (typeof opsIntakeBadge==='function'?opsIntakeBadge(p):'') +
           '<div style="padding:4px 12px;background:' + stageColor + ';color:#fff;border-radius:20px;font-size:12px;font-weight:650;display:inline-block">' + _authEscape(stageName) + '</div>' +
@@ -13934,6 +13987,7 @@ function opsDemandResults(){
       '</div>' +
       (_pOpen ? (
       (typeof opsReceivingPanel==='function'?opsReceivingPanel(k,p):'') +
+      (typeof opsManualCluesPanel==='function'&&typeof opsDemandClues==='function'?opsManualCluesPanel(k,p):'') +
       (typeof opsVerificationPanel==='function'?opsVerificationPanel(k,p):'') +
       (typeof opsCustomerActivity==='function'?opsCustomerActivity(k):'') +
       // Direct submissions have no report-generation milestones.
@@ -13962,19 +14016,19 @@ function opsDemandResults(){
       '</div>' +
       // 统计网格
       '<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;border-bottom:1px solid #f0f4ff">' +
-        statCell('<span data-ops-icon="search"></span> AI扫描线索', aiClues.length+'条', aiClues.length>0?'#6d28d9':'#9aa5b5') +
-        statCell('已推送待核资源', pushedEnts.length+'条', pushedEnts.length>0?'#b45309':'#9aa5b5') +
+        statCell('<span data-ops-icon="search"></span> AI 漏斗候选', aiClues.length+'家', aiClues.length>0?'#6d28d9':'#9aa5b5') +
+        statCell('已推送待核资源', awaiting.length+'条', awaiting.length>0?'#b45309':'#9aa5b5') +
         statCell('候选待核', checking.length+'条', checking.length>0?'#b45309':'#9aa5b5') +
       '</div>' +
       // 指标说明
       '<div style="padding:10px 20px;background:#fbfcff;border-bottom:1px solid #f0f4ff;display:flex;flex-direction:column;gap:6px">' +
         '<div style="display:flex;align-items:flex-start;gap:7px;font-size:11.5px;color:#6b7280;line-height:1.6">' +
-          '<span style="color:#6d28d9;font-weight:700;flex-shrink:0"><span data-ops-icon="search"></span> AI扫描线索</span>' +
-          '<span>结合当前城市资料和具体需求，联网召回全国<b>候选企业</b>，目标40–50家并按AI匹配研判分排名；推送前须核对产品与需求，投资意向未知。</span>' +
+          '<span style="color:#6d28d9;font-weight:700;flex-shrink:0"><span data-ops-icon="search"></span> AI 漏斗候选</span>' +
+          '<span>本轮漏斗收录的企业总数，含已推送和已完成核验的企业。逐家进度见下方漏斗。</span>' +
         '</div>' +
         '<div style="display:flex;align-items:flex-start;gap:7px;font-size:11.5px;color:#6b7280;line-height:1.6">' +
           '<span style="color:#b45309;font-weight:700;flex-shrink:0">资源待核</span>' +
-          '<span>仅统计<b>关联当前项目</b>的企业资源。「已推送待核资源」表示已推送到本项目；「候选待核」表示已匹配但尚未推送。推送只代表信息送达，业务适配与真实投资意向仍需逐项核实。</span>' +
+          '<span>仅统计企业资源库中<b>关联当前项目</b>的匹配记录。「已推送待核资源」已排除核验完成的记录。待认领档案单独展示。「候选待核」为已匹配尚未推送的资源。推送只代表信息送达，业务适配与真实投资意向仍需逐项核实。</span>' +
         '</div>' +
       '</div>' +
       // 需求块
@@ -14010,12 +14064,12 @@ function opsDemandResults(){
   // AI 企业漏斗展示块（真实 DeepSeek 分析结果 + 一键推送 Top8）
   function funnelBlock(k){
     var p=PROJECTS[k]; if(!p) return '';
-    var fn=p.funnel; var running=(typeof _funnelRunning!=='undefined')&&_funnelRunning[k];
+    var fn=p.funnel&&Array.isArray(p.funnel.companies)?p.funnel:null; var running=(typeof _funnelRunning!=='undefined')&&_funnelRunning[k];
     if(!window.__funnelCollapse) window.__funnelCollapse={};
     var collapsed=window.__funnelCollapse[k]===true;
     var head='<div style="padding:12px 20px 4px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">'+
       '<span onclick="toggleFunnelBlock('+_authEscape(JSON.stringify(k))+')" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;user-select:none">'+'<span style="font-size:11px;color:#6d28d9;display:inline-block;transform:rotate('+(collapsed?'-90':'0')+'deg)">▼</span>'+'<span style="font-size:12.5px;font-weight:750;color:#0b183b">AI 企业漏斗</span>'+'</span>'+
-      (fn?'<span style="font-size:11px;padding:2px 8px;background:#f5f3ff;color:#6d28d9;border-radius:10px">候选待核 '+fn.companies.length+' 家</span>':'')+
+      (fn?'<span style="font-size:11px;padding:2px 8px;background:#f5f3ff;color:#6d28d9;border-radius:10px">本轮候选 '+fn.companies.length+' 家</span>':'')+
       '<div style="flex:1"></div>'+
       (fn&&fn.companies&&fn.companies.length?'<button onclick="showFunnelPyramid('+_authEscape(JSON.stringify(k))+')" style="padding:4px 10px;background:#eff6ff;border:1.5px solid #bfdbfe;border-radius:8px;font-size:11.5px;color:#1a56db;cursor:pointer;font-weight:600;margin-right:8px"><span data-ops-icon="industry-analysis"></span> 分级图谱</button>':'')+
       (running?'<span style="font-size:11.5px;color:#6d28d9"><span data-ops-icon="loading"></span> 分析中…</span>':'<button onclick="loadAIScanClues('+_authEscape(JSON.stringify(k))+')" style="padding:4px 10px;background:#f5f3ff;border:1.5px solid #c4b5fd;border-radius:8px;font-size:11.5px;color:#6d28d9;cursor:pointer;font-weight:600"><span data-ops-icon="refresh"></span> 重新分析</button>')+
@@ -14031,30 +14085,31 @@ function opsDemandResults(){
         '<button onclick="loadAIScanClues('+_authEscape(JSON.stringify(k))+')" style="padding:6px 14px;background:#f5f3ff;border:1.5px solid #c4b5fd;border-radius:8px;font-size:12px;color:#6d28d9;cursor:pointer;font-weight:600"><span data-ops-icon="search"></span> 立即 AI 分析</button>'+
       '</div>';
     } else {
-      var pushedTip=fn.pushed?'<span style="font-size:11px;color:#166534;background:#f0fdf4;border:1px solid #86efac;border-radius:8px;padding:3px 9px"><span data-ops-icon="success"></span> 已推送 '+(fn.pushedNames?fn.pushedNames.length:0)+' 家到政府端</span>':'';
-      var pushBtn=fn.companies.length?'<button onclick="pushFunnelTopToGov('+_authEscape(JSON.stringify(k))+',8)" style="padding:7px 14px;background:linear-gradient(135deg,#1a56db,#6366f1);color:#fff;border:none;border-radius:8px;font-size:12.5px;font-weight:650;cursor:pointer">逐家核对产品与需求后推送</button>':'<div role="status" style="color:#92400e;line-height:1.7">当前材料没有足够的相关企业证据，请补充产品名录或原始来源后重新分析。这不代表现实中不存在相关企业。</div>';
+      var progress=typeof opsFunnelProgress==='function'?opsFunnelProgress(k,p):null;
+      var pushBtn=fn.companies.length?'<button onclick="pushFunnelTopToGov('+_authEscape(JSON.stringify(k))+',8)" style="padding:7px 14px;background:linear-gradient(135deg,#1a56db,#6366f1);color:#fff;border:none;border-radius:8px;font-size:12.5px;font-weight:650;cursor:pointer">逐家核对产品与需求后推送'+(fn.companies.length>8?'（前 8 家）':'')+'</button>':'<div role="status" style="color:#92400e;line-height:1.7">当前材料没有足够的相关企业证据，请补充产品名录或原始来源后重新分析。这不代表现实中不存在相关企业。</div>';
       if(!window.__funnelExpand) window.__funnelExpand={};
       var expandAll=window.__funnelExpand[k]===true;
       var COLLAPSE_N=8;
-      var showList=expandAll?fn.companies:fn.companies.slice(0,COLLAPSE_N);
-      var rows=showList.map(function(c,i){
-        var isTop=i<8;
+      var hits=companyHits[k]||[];
+      var rows=fn.companies.map(function(c,i){
+        var isTop=i<COLLAPSE_N;
+        if(!expandAll&&!isTop&&hits.indexOf(c.name)<0)return '';
         return '<div style="display:flex;align-items:flex-start;gap:10px;padding:9px 0;border-bottom:1px solid #f1f3f7">'+
           '<span style="flex-shrink:0;width:22px;height:22px;background:'+(isTop?'#eef2ff':'#f5f7fb')+';color:'+(isTop?'#4338ca':'#9aa5b5')+';border-radius:50%;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center">'+(i+1)+'</span>'+
           '<div style="flex:1;min-width:0">'+
             '<div style="font-size:12.5px;font-weight:650;color:#0b183b;display:flex;align-items:center;gap:6px;flex-wrap:wrap">'+
               '<span>'+_authEscape(c.name)+'</span>'+
               (c.listed?'<span style="font-size:10px;color:#6d28d9;background:#f5f3ff;border-radius:6px;padding:1px 6px">'+_authEscape(c.listed)+'</span>':'')+
-              (isTop?'<span style="font-size:10px;color:#1a56db;background:#eff6ff;border-radius:6px;padding:1px 6px">待核候选</span>':'')+
+              (progress?opsFunnelBadge(progress.rows[i]):'')+
             '</div>'+
             '<div style="font-size:11px;color:#8492a6;margin-top:2px">'+_authEscape(c.region||'')+(c.kind?' \u00b7 '+_authEscape(c.kind):'')+'</div>'+
             (c.fit?'<div style="font-size:11px;color:#4a5568;margin-top:3px;line-height:1.5">'+_authEscape(c.fit)+'</div>':'')+
             (c.signal
               ? '<div style="font-size:10.5px;color:#b45309;margin-top:3px;line-height:1.5"><span data-ops-icon="notification"></span> '+_authEscape(c.signal)+'</div>'
               : c.score_reason&&String(c.fit||'').indexOf(c.score_reason)<0?'<div style="font-size:10.5px;color:#b45309;margin-top:3px;line-height:1.5"><span data-ops-icon="document"></span> '+_authEscape(c.score_reason)+'</div>':'')+
-            (c.verification_gaps?'<div style="font-size:10.5px;color:#b45309;margin-top:3px;line-height:1.5">待核：'+_authEscape(c.verification_gaps)+'</div>':'')+
+            (c.verification_gaps?'<div style="font-size:10.5px;color:#b45309;margin-top:3px;line-height:1.5">初筛待核：'+_authEscape(c.verification_gaps)+'</div>':'')+
             // 优质标注：有扩张需求 / 派系关联（无则不显示）
-            (c.expansion?'<div style="font-size:10.5px;color:#166534;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:6px;padding:2px 7px;margin-top:4px;display:inline-block;line-height:1.5"><span data-ops-icon="progress"></span> 有扩张需求：'+_authEscape(c.expansion)+'</div>':'')+
+            (c.expansion?'<div style="font-size:10.5px;color:#166534;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:6px;padding:2px 7px;margin-top:4px;display:inline-block;line-height:1.5"><span data-ops-icon="progress"></span> 扩张线索待核　'+_authEscape(c.expansion)+'</div>':'')+
             (c.faction?'<div style="font-size:10.5px;color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:6px;padding:2px 7px;margin-top:4px;margin-left:4px;display:inline-block;line-height:1.5"><span data-ops-icon="investment-docking"></span> 派系关联：'+_authEscape(c.faction)+'</div>':'')+
             // 评分卡分项构成
             '<div style="font-size:10px;color:#9aa5b5;margin-top:4px">'+(c.ranking_status==='ai_inference'?'AI匹配研判分 · 产品对应/60 + 原文具体性/25 + 交付依据/15':'业务适配待核')+' · 投资意向未知 · 实力待核</div>'+
@@ -14070,9 +14125,8 @@ function opsDemandResults(){
           : '<div onclick="toggleFunnelExpand(' +_authEscape(JSON.stringify(k))+ ')" style="text-align:center;font-size:12px;color:#6d28d9;padding:10px 0 2px;cursor:pointer;font-weight:600">\u5c55\u5f00\u5168\u90e8 '+fn.companies.length+' \u5bb6 \u25bc</div>';
       }
       body='<div style="margin:6px 20px 14px;padding:12px 14px;background:#fbfcff;border:1px solid #e8edf5;border-radius:10px">'+
-        '<div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap">'+pushBtn+pushedTip+'</div>'+
+        '<div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap">'+pushBtn+'</div>'+(progress?opsFunnelSummary(progress):'')+
         '<p style="font-size:12px;color:#64748b">'+_authEscape(fn.notice||'')+'</p>'+rows+toggle+
-      '</div>';
       '</div>';
     }
     return head+body;
@@ -14432,18 +14486,19 @@ function revokeInviteCode(code){if(INVITE_CODES[code])return _saveAdminInvite({a
 /* == Tab2: 企业资源库 == */
 function opsEnterprises(){
   var actions='<button class="ops-ui-button is-primary" onclick="opsEntAdd()">＋ 手动录入</button><button class="ops-ui-button" onclick="opsEntImport()">文件导入</button><button id="scanAllBtn" class="ops-ui-button" onclick="opsEntScanAll()">全局扫描</button>';
-  return '<div class="ops-ui-page">'+opsPageHead('企业资源库','维护企业资料，筛选匹配资源并推送给目标城市。',actions)+'<div class="ops-ui-toolbar"><label class="ops-ui-search">搜索企业<input id="opsEntSearch" placeholder="搜索企业名称 / 标签 / 派系 / 方向" value="'+_authEscape(window._opsEntQ||'')+'" oninput="window._opsEntQ=this.value;opsEntRefreshList()"></label></div><div id="opsEnterpriseResults">'+opsEnterpriseResults()+'</div></div>';
+  return '<div class="ops-ui-page">'+opsPageHead('企业资源库','按企业查看关联项目、核验结论与跟进记录。认领前的线索仅供原项目使用。',actions)+'<div class="ops-ui-toolbar"><label class="ops-ui-search">搜索企业<input id="opsEntSearch" placeholder="搜索企业名称 / 标签 / 城市 / 需求 / 负责人" value="'+_authEscape(window._opsEntQ||'')+'" oninput="window._opsEntQ=this.value;opsEntRefreshList()"></label></div><div id="opsEnterpriseResults">'+opsEnterpriseResults()+'</div></div>';
 }
 function opsEnterpriseResults(){
   var filtered=opsEntFilter(OPS_ENT);
-  return '<div class="ops-ui-results-meta">显示 '+filtered.length+' / '+OPS_ENT.length+' 家企业</div>'+(filtered.length?opsEntListV2(filtered):OPS_ENT.length?opsEmpty('未找到匹配的企业','尝试其他关键词。'):opsEntEmpty());
+  return opsEnterpriseFilterBar()+'<div class="ops-ui-results-meta">显示 '+filtered.length+' / '+OPS_ENT.length+' 家企业</div>'+(filtered.length?opsEntListV2(filtered):OPS_ENT.length?opsEmpty('未找到匹配的企业','尝试其他关键词。'):opsEntEmpty());
 }
 
 function opsEntFilter(list){
   var q=(window._opsEntQ||'').trim().toLowerCase();
-  if(!q) return list;
   return list.filter(function(e){
-    var haystack=(e.name+' '+e.kind+' '+e.region+' '+(e.gap||'')+' '+(e.tags||[]).join(' ')+' '+(e.faction||[]).map(function(f){return f.type+' '+f.label+' '+(f.person||'');}).join(' ')+' '+(e.note||'')+' '+(e.contact||'')).toLowerCase();
+    if(!opsEnterpriseFilterMatches(e,window._opsEntFlow))return false;
+    if(!q)return true;
+    var haystack=(opsEnterpriseSearchText(e)+' '+e.name+' '+e.kind+' '+e.region+' '+(e.gap||'')+' '+(e.tags||[]).join(' ')+' '+(e.faction||[]).map(function(f){return f.type+' '+f.label+' '+(f.person||'');}).join(' ')+' '+(e.note||'')+' '+(e.contact||'')).toLowerCase();
     return haystack.indexOf(q)>=0;
   });
 }
@@ -14455,15 +14510,21 @@ function opsEntListV2(list){
     list.map(function(e){
       var idx=OPS_ENT.indexOf(e);
       var matchCount=(e.matches||[]).filter(function(m){return !m.pushed;}).length;
-      var statusColor=e.status==='scanned'?'#6d28d9':e.status==='pushed'?'#166534':'#9aa5b5';
-      var statusBg=e.status==='scanned'?'#f5f3ff':e.status==='pushed'?'#f0fdf4':'#f5f7fb';
-      var statusLabel=e.status==='scanned'?'已扫描'+matchCount+'匹配':e.status==='pushed'?'已推送':'待扫描';
+      var delivered=opsEnterpriseFilterMatches(e,'delivered');
+      var statusColor=e.linkedOnly?'#85541b':delivered?'#166534':'#415c88';
+      var statusBg=e.linkedOnly?'#fff4dd':delivered?'#f0fdf4':'#edf3fc';
+      var claimed=!!(e.promotedAt||e.claimedOrigins&&Object.keys(e.claimedOrigins).length);
+      var statusLabel=e.linkedOnly?'待认领':delivered?'已推送':matchCount?'匹配 '+matchCount+' 条':e.status==='scanned'?'暂无匹配':claimed?'':'待扫描';
+      if(!e.linkedOnly&&claimed)statusLabel='已认领'+(statusLabel?' · '+statusLabel:'');
 
       var tagsHtml=(e.tags||[]).length?'<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:8px">'+(e.tags||[]).map(function(t){return '<span style="padding:2px 7px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;font-size:10.5px;color:#1a56db">'+_authEscape(t)+'</span>';}).join('')+'</div>':'';
 
       var factionHtml=(e.faction||[]).length?'<div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:4px">'+(e.faction||[]).map(function(f){var lbl=f.person?(f.person+' · '+f.label+(f.type==='校友会'?'毕业':'')):''+f.label;return '<span style="padding:2px 7px;background:#fef9e7;border:1px solid #fde68a;border-radius:10px;font-size:10.5px;color:#78350f">'+_authEscape(lbl)+'</span>';}).join('')+'</div>':'';
 
-      var matchHtml=matchCount>0?'<div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:4px">'+(e.matches||[]).map(function(m){return '<span style="padding:2px 7px;background:'+(m.pushed?'#f0fdf4':'#f5f3ff')+';border:1px solid '+(m.pushed?'#86efac':'#c4b5fd')+';border-radius:10px;font-size:10.5px;color:'+(m.pushed?'#166534':'#6d28d9')+'">'+_authEscape(m.city)+'·'+_authEscape(m.gap)+(m.pushed?' <span data-ops-icon="success" data-ops-icon-size="12"></span>':'')+'</span>';}).join('')+'</div>':'';
+      var unmatched=(e.matches||[]).filter(function(m){
+        return m&&(!m.pushed||!opsEnterpriseLinks(e).some(function(l){return l.projectKey===m.projKey;}));
+      });
+      var matchHtml=unmatched.length>0?'<div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:4px">'+unmatched.map(function(m){return '<span style="padding:2px 7px;background:'+(m.pushed?'#f0fdf4':'#f5f3ff')+';border:1px solid '+(m.pushed?'#86efac':'#c4b5fd')+';border-radius:10px;font-size:10.5px;color:'+(m.pushed?'#166534':'#6d28d9')+'">'+_authEscape([m.city,m.gap||m.demandTitle||m.matchTerm].filter(Boolean).join(' · '))+(m.pushed?' <span data-ops-icon="success" data-ops-icon-size="12"></span>':'')+'</span>';}).join('')+'</div>':'';
 
       return '<div style="background:#fff;border:1.5px solid #e8edf5;border-radius:12px;padding:14px 16px;display:flex;flex-direction:column">' +
         '<div style="display:flex;align-items:center;gap:6px;margin-bottom:4px">' +
@@ -14478,13 +14539,15 @@ function opsEntListV2(list){
         tagsHtml +
         factionHtml +
         (e.contact?'<div style="margin-top:6px;font-size:11.5px;color:#4a5568"><b>'+_authEscape(e.contact)+'</b>'+(e.note?' · '+_authEscape(e.note):'')+'</div>':'') +
-        matchHtml +
+        matchHtml + opsEnterpriseFlowHtml(e) +
         '<div style="margin-top:auto;padding-top:8px;display:flex;gap:6px">' +
-          '<button onclick="opsEntAiFillExisting('+idx+')" style="padding:6px 14px;background:linear-gradient(135deg,#1a56db,#6366f1);border:none;border-radius:8px;font-size:12px;color:#fff;cursor:pointer;font-weight:600">AI补全</button>'+
+          (e.linkedOnly?'<button onclick="opsEnterpriseClaim('+idx+')">认领企业</button>':'') +
           '<button onclick="opsEntManualEdit('+idx+')" style="padding:6px 14px;background:#fff;border:1.5px solid #1a56db;border-radius:8px;font-size:12px;color:#1a56db;cursor:pointer;font-weight:600">手动编辑</button>' +
+          (e.linkedOnly?'':
+          '<button onclick="opsEntAiFillExisting('+idx+')" style="padding:6px 14px;background:linear-gradient(135deg,#1a56db,#6366f1);border:none;border-radius:8px;font-size:12px;color:#fff;cursor:pointer;font-weight:600">AI补全</button>'+
           '<button onclick="opsEntScanOne('+idx+')" style="padding:6px 14px;background:#f5f3ff;border:1.5px solid #c4b5fd;border-radius:8px;font-size:12px;color:#6d28d9;cursor:pointer;font-weight:600">'+(e.status==='scanned'||e.status==='pushed'?'重新扫描':'扫描')+'</button>' +
           '<button onclick="opsEntManualPushModal('+idx+')" style="padding:6px 14px;background:#eef2ff;border:1.5px solid #c7d2fe;border-radius:8px;font-size:12px;color:#4338ca;cursor:pointer;font-weight:600"><span data-ops-icon="target"></span> 定向推送</button>' +
-          '<button onclick="opsEntDelete('+idx+')" style="padding:6px 14px;background:none;border:1.5px solid #e8edf5;border-radius:8px;font-size:12px;color:#9aa5b5;cursor:pointer">删除</button>' +
+          '<button onclick="opsEntDelete('+idx+')" style="padding:6px 14px;background:none;border:1.5px solid #e8edf5;border-radius:8px;font-size:12px;color:#9aa5b5;cursor:pointer">删除</button>') +
         '</div>' +
       '</div>';
     }).join('') +
@@ -14721,39 +14784,45 @@ function opsEntManualEdit(idx){
     '<div style="display:flex;flex-direction:column;gap:10px">'+
     '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">'+
       '<div><label style="font-size:12px;font-weight:650;color:#4a5568;display:block;margin-bottom:4px">行业类型</label>'+
-      '<input id="me-kind" value="'+(e.kind||'')+'" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1.5px solid #e8edf5;border-radius:8px;font-size:13px;outline:none"/></div>'+
+      '<input id="me-kind" value="'+_authEscape((e.kind||''))+'" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1.5px solid #e8edf5;border-radius:8px;font-size:13px;outline:none"/></div>'+
       '<div><label style="font-size:12px;font-weight:650;color:#4a5568;display:block;margin-bottom:4px">地区</label>'+
-      '<input id="me-region" value="'+(e.region||'')+'" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1.5px solid #e8edf5;border-radius:8px;font-size:13px;outline:none"/></div>'+
+      '<input id="me-region" value="'+_authEscape((e.region||''))+'" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1.5px solid #e8edf5;border-radius:8px;font-size:13px;outline:none"/></div>'+
     '</div>'+
     '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">'+
       '<div><label style="font-size:12px;font-weight:650;color:#4a5568;display:block;margin-bottom:4px">营收</label>'+
-      '<input id="me-revenue" value="'+(e.revenue||'')+'" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1.5px solid #e8edf5;border-radius:8px;font-size:13px;outline:none"/></div>'+
+      '<input id="me-revenue" value="'+_authEscape((e.revenue||''))+'" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1.5px solid #e8edf5;border-radius:8px;font-size:13px;outline:none"/></div>'+
       '<div><label style="font-size:12px;font-weight:650;color:#4a5568;display:block;margin-bottom:4px">员工数</label>'+
-      '<input id="me-employees" value="'+(e.employees||'')+'" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1.5px solid #e8edf5;border-radius:8px;font-size:13px;outline:none"/></div>'+
+      '<input id="me-employees" value="'+_authEscape((e.employees||''))+'" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1.5px solid #e8edf5;border-radius:8px;font-size:13px;outline:none"/></div>'+
     '</div>'+
     '<div><label style="font-size:12px;font-weight:650;color:#4a5568;display:block;margin-bottom:4px">补链方向</label>'+
-    '<input id="me-gap" value="'+(e.gap||'')+'" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1.5px solid #e8edf5;border-radius:8px;font-size:13px;outline:none"/></div>'+
+    '<input id="me-gap" value="'+_authEscape((e.gap||''))+'" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1.5px solid #e8edf5;border-radius:8px;font-size:13px;outline:none"/></div>'+
     '<div><label style="font-size:12px;font-weight:650;color:#4a5568;display:block;margin-bottom:4px">标签（逗号分隔）</label>'+
-    '<input id="me-tags" value="'+((e.tags||[]).join(','))+'" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1.5px solid #e8edf5;border-radius:8px;font-size:13px;outline:none"/></div>'+
+    '<input id="me-tags" value="'+_authEscape(((e.tags||[]).join(',')))+'" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1.5px solid #e8edf5;border-radius:8px;font-size:13px;outline:none"/></div>'+
     '<div><label style="font-size:12px;font-weight:650;color:#4a5568;display:block;margin-bottom:4px">人脉/派系（逗号分隔，格式：人名·院校/商会）</label>'+
-    '<input id="me-faction" value="'+((e.faction||[]).map(function(f){return (f.person||"")+"·"+(f.label||"");}).join(","))+'" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1.5px solid #e8edf5;border-radius:8px;font-size:13px;outline:none"/></div>'+
+    '<input id="me-faction" value="'+_authEscape(((e.faction||[]).map(function(f){return (f.person||"")+"·"+(f.label||"");}).join(",")))+'" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1.5px solid #e8edf5;border-radius:8px;font-size:13px;outline:none"/></div>'+
     '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">'+
       '<div><label style="font-size:12px;font-weight:650;color:#4a5568;display:block;margin-bottom:4px">联系人</label>'+
-      '<input id="me-contact" value="'+(e.contact||'')+'" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1.5px solid #e8edf5;border-radius:8px;font-size:13px;outline:none"/></div>'+
+      '<input id="me-contact" value="'+_authEscape((e.contact||''))+'" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1.5px solid #e8edf5;border-radius:8px;font-size:13px;outline:none"/></div>'+
       '<div><label style="font-size:12px;font-weight:650;color:#4a5568;display:block;margin-bottom:4px">扩张信号</label>'+
-      '<input id="me-signal" value="'+(e.signal||'')+'" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1.5px solid #e8edf5;border-radius:8px;font-size:13px;outline:none"/></div>'+
+      '<input id="me-signal" '+(e.linkedOnly?'disabled placeholder="认领后可编辑"':'')+' value="'+_authEscape((e.signal||''))+'" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1.5px solid #e8edf5;border-radius:8px;font-size:13px;outline:none"/></div>'+
     '</div>'+
     '<div><label style="font-size:12px;font-weight:650;color:#4a5568;display:block;margin-bottom:4px">备注</label>'+
-    '<input id="me-note" value="'+(e.note||'')+'" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1.5px solid #e8edf5;border-radius:8px;font-size:13px;outline:none"/></div>'+
+    '<input id="me-note" value="'+_authEscape((e.note||''))+'" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1.5px solid #e8edf5;border-radius:8px;font-size:13px;outline:none"/></div>'+
     '</div>';
   window._manualEditIdx=idx;
-  openModal('编辑 · '+e.name, body,
+  var draft={target:enterpriseFillTarget(e)};
+  window._opsEnterpriseEdit=draft;
+  openModal('编辑 · '+_authEscape(e.name),body+'<div id="entFlowError" role="alert" class="ent-flow-error"></div>',
     '<button class="secondary-button" onclick="closeModal()">取消</button>'+
-    '<button class="primary-button" onclick="applyManualEdit()">保存</button>');
+    '<button class="primary-button" id="entEditSave" onclick="applyManualEdit()">保存</button>',function(){if(window._opsEnterpriseEdit===draft)window._opsEnterpriseEdit=null;});
 }
 
 function applyManualEdit(){
-  var idx=window._manualEditIdx; var e=OPS_ENT[idx]; if(!e) return;
+  var draft=window._opsEnterpriseEdit;
+  var entity=draft?currentEnterpriseFillTarget(draft.target):OPS_ENT[window._manualEditIdx];
+  if(!entity){toast('企业档案已变化，请重新打开后编辑。');return;}
+  var scoped=!!(draft&&entity.entityRevision!=null);
+  var e=scoped?opsEnterpriseInput(entity):entity;
   opsEntEnsureId(e);
   e.kind=((document.getElementById('me-kind')||{}).value||'').trim();
   e.region=((document.getElementById('me-region')||{}).value||'').trim()||'待填写';
@@ -14768,9 +14837,12 @@ function applyManualEdit(){
     return {person:parts[0]||'',label:parts[1]||'',type:(parts[1]||'').indexOf('商会')>=0?'商会':'校友会'};
   }).filter(function(f){return f.person||f.label;}):[];
   e.contact=((document.getElementById('me-contact')||{}).value||'').trim();
-  e.signal=((document.getElementById('me-signal')||{}).value||'').trim();
-  e.hasMoveSignal=!!e.signal;
+  if(!e.linkedOnly){
+    e.signal=((document.getElementById('me-signal')||{}).value||'').trim();
+    e.hasMoveSignal=!!e.signal;
+  }
   e.note=((document.getElementById('me-note')||{}).value||'').trim();
+  if(scoped)return opsEnterpriseWrite(e,entity,draft,'企业资料已更新。');
   persist();
   closeModal();
   renderOpsV2();
@@ -15234,19 +15306,33 @@ function opsEntDomains(text){
 }
 
 function opsEntScanOne(idx, silent){
-  var e=OPS_ENT[idx]; if(!e) return;
+  var e=OPS_ENT[idx]; if(!e||e.linkedOnly===true) return;
   var preserved=(Array.isArray(e.matches)?e.matches:[]).filter(function(m){return m&&m.pushed===true;});
+  var linked=(Array.isArray(e.demandLinks)?e.demandLinks:[]).filter(Boolean);
+  var delivered=linked.filter(function(link){return link.pushed===true;});
   var matches=[];
   // These are candidate hints only. A shared industry label is not evidence
   // that an enterprise serves every product requested by that industry.
-  var entText=[e.name,e.gap,e.kind].concat(Array.isArray(e.tags)?e.tags:[]).filter(function(v){return typeof v==='string';}).join(' ');
+  var entText=[e.name,e.gap,e.kind].concat(opsEntProductTags(e)).filter(function(v){return typeof v==='string';}).join(' ');
   var entDoms=opsEntDomains(entText),entDomList=Object.keys(entDoms);
   function normalized(value){return String(value||'').toLowerCase().replace(/[\s，,。；;：:、/（）()\[\]【】“”"'·—-]+/g,'');}
   var entLiteral=normalized(entText);
+  var directTerms=opsEntDirectTerms(e);
   Object.keys(PROJECTS).forEach(function(k){
     var p=PROJECTS[k];
     if(!p||p.isDemand!==true)return;
     if(preserved.some(function(m){return m.projKey===k;}))return;
+    if(linked.some(function(link){return link.projectKey===k;}))return;
+    if(p.archived||p.deleted||p.submissionState==='pending'||p.submissionState==='failed')return;
+    if(p.demandOrigin==='direct'){
+      // Direct submissions have no selected report priority. Look only at
+      // explicit business terms in the saved title and customer request.
+      if(p.demandContract!=='industry-demand-v1')return;
+      var term=opsEntDirectMatch(directTerms,p.demandSpec);
+      if(term)matches.push({projKey:k,city:p.city,gap:industryDemandProjectTitle(p),
+        matchBasis:'direct_demand_literal',matchTerm:term,verificationStatus:'pending',pushed:false});
+      return;
+    }
     if(p.demandContract==='industry-demand-v1'){
       var priority=p.selectedPriority||{},spec=p.demandSpec||{};
       var focus=typeof priority.focus==='string'?priority.focus.trim():'';
@@ -15297,11 +15383,62 @@ function opsEntScanOne(idx, silent){
     return true;
   });
   OPS_ENT[idx].matches=preserved.concat(matches);
-  OPS_ENT[idx].status=preserved.length?'pushed':matches.length?'scanned':'manual';
+  OPS_ENT[idx].status=(preserved.length||delivered.length)?'pushed':matches.length?'scanned':'manual';
   if(!silent){
     persist();renderOpsV2();
     toast(matches.length?'扫描完成，找到 '+matches.length+' 条待核需求线索':'未新增待核需求线索，已推送记录保持不变');
   }
+}
+
+function opsEntProductTags(e){
+  // Location and provenance are useful search facets, never product evidence.
+  return (Array.isArray(e.tags)?e.tags:[]).filter(function(tag){
+    return typeof tag==='string'&&tag.trim()!==String(e.region||'').trim()&&
+      !/^(客户录入|AI 候选推送|资源库推送)$/.test(tag.trim());
+  });
+}
+
+function opsEntDirectTerms(e){
+  // Never join distinct fields into a product name or treat a pending AI
+  // suggestion, company name, contact or free-form note as a business tag.
+  var terms=new Set();
+  ['kind','gap','tags'].forEach(function(field){
+    var draft=e.aiEvidence&&e.aiEvidence[field];
+    var pending=draft&&draft.status==='pending';
+    if(pending&&draft.value==null)return;
+    var excluded=pending?[].concat(draft.value):[];
+    var values=field==='tags'?opsEntProductTags(e):[e[field]];
+    values.forEach(function(value){
+      if(typeof value!=='string'||excluded.indexOf(value)>=0)return;
+      value.normalize('NFKC').toLowerCase().split(/[,、;。|/·\n]+/).forEach(function(part){
+        var term=part.trim().replace(/^(?:主营(?:业务|产品)?|专业生产|生产|研发|供应|制造)[: ]*/,'').replace(/(?:的)?(?:研发|生产|制造|供应商|生产企业)$/,'').trim();
+        if(term.length>48||(!/[\u4e00-\u9fff]/.test(term)&&!/[a-z]/.test(term)))return;
+        if(term.length<3&&term!=='电堆')return;
+        if(/^(?:生物医药|生物制药|医疗器械|医药健康|新材料|新能源|新能源汽车|智能制造|高端装备|人工智能|电子信息|装备制造|先进制造|高新技术|工程验证|技术服务|配套服务|待填写|待核验|其他产品)(?:行业|领域|产业)?$/.test(term))return;
+        if(/(?:产业链|产业|企业|公司|项目|配套|补链|招引|招商|合作|对接|待确认|待核实|专精特新|客户|交付能力|生产能力)$/.test(term))return;
+        terms.add(term);
+      });
+    });
+  });
+  return Array.from(terms);
+}
+
+function opsEntDirectMatch(terms,spec){
+  if(!terms.length||!spec||typeof spec.title!=='string'||!spec.title.trim()||
+     typeof spec.description!=='string'||!spec.description.trim())return;
+  var clauses=(spec.title+'\n'+spec.description).normalize('NFKC').toLowerCase().split(/[,。;!?！？\n]+/);
+  return terms.find(function(term){
+    var hit=false;
+    for(var i=0;i<clauses.length;i++){
+      var clause=clauses[i],at=clause.indexOf(term);
+      if(at<0)continue;
+      if((/^[a-z0-9]/.test(term)&&/[a-z0-9]/.test(clause.charAt(at-1)))||
+         (/[a-z0-9]$/.test(term)&&/[a-z0-9]/.test(clause.charAt(at+term.length))))continue;
+      if(/不(?:再)?(?:需要|考虑|涉及|包括|含|引进|招引|接受|采购|对接|要)|排除|除外|无需|暂不|非目标/.test(clause)||clause.charAt(at-1)==='非')return false;
+      hit=true;
+    }
+    return hit;
+  });
 }
 
 /* 全局扫描所有企业 */
@@ -15310,12 +15447,13 @@ function opsEntScanAll(){
   if(btn){btn.textContent='⏳ 扫描中…';btn.disabled=true;}
   var count=0;
   OPS_ENT.forEach(function(e,i){
+    if(!e||e.linkedOnly===true)return;
     opsEntScanOne(i, true);
-    count+=(e.matches||[]).length;
+    count+=(e.matches||[]).filter(function(m){return !m.pushed;}).length;
   });
   persist();
   renderOpsV2();
-  toast('全局扫描完成，共找到 '+count+' 个匹配方向，可逐条推送');
+  toast('全局扫描完成，找到 '+count+' 条待核需求线索，复核后可推送');
 }
 
 /* 推送弹窗 */
@@ -15417,7 +15555,8 @@ function opsSyncActive(){
   });
 }
 function opsSyncBusy(){
-  return (typeof opsEntImportFiles!=='undefined'&&opsEntImportFiles.pending)||
+  return (typeof opsEnterpriseWrite==='function'&&opsEnterpriseWrite.pending)||
+    (typeof opsEntImportFiles!=='undefined'&&opsEntImportFiles.pending)||
     (typeof opsEntDelete!=='undefined'&&opsEntDelete.pending)||
     (typeof WORKSPACE_SYNC!=='undefined'&&WORKSPACE_SYNC.pending)||window._serverSyncLock;
 }
@@ -15590,6 +15729,104 @@ function cpProfileBody(prof){
     '<section class="cp-section"><div class="cp-section-head"><h2>城市条件一览</h2><span>'+covered+'/6 类有材料</span></div>'+cpProfileCoverage(objective,groups)+'<div class="cp-facet-grid">'+groups.map(function(g){return cpProfileObject(g[1],'<span data-ops-icon="'+g[2]+'"></span>',objective[g[0]]);}).join('')+'</div></section>'+
     cpProfilePreferences(prof)+cpProfilePolicies(prof)+cpProfileGaps(prof);
 }
+/* A funnel is a candidate list. Only an actual delivery in this demand can
+   inherit a verification decision. A matching name alone is not a receipt. */
+function opsFunnelName(value){
+  return String(value||'').normalize('NFKC').toLowerCase().replace(new RegExp('[^\\p{L}\\p{N}]','gu'),'');
+}
+function opsDemandClues(key,project){
+  return (Array.isArray(project.clues)?project.clues:[]).filter(function(clue){
+    return clue&&clue.status!=='ai_scan'&&!/^脱敏企业/.test(clue.name||'')&&
+      (typeof isClueDeleted!=='function'||!isClueDeleted(key,clue));
+  });
+}
+function opsFunnelLinkedClue(key,project,company,clues){
+  var fn=project.funnel||{},name=opsFunnelName(company.name);
+  if(!name||company.skipReason||(fn.projectKey&&fn.projectKey!==key)||(fn.topic&&fn.topic!==project.topic))return null;
+  if(fn.sourcePriorityKey&&project.sourcePriorityKey&&!funnelReviewSamePriorityKey(fn.sourcePriorityKey,project.sourcePriorityKey))return null;
+  function matches(clue){
+    return clue.status==='ops_rec'&&!clue.sourceResourceId&&!dockingIsManualClue(clue)&&
+      (!clue.projectKey||clue.projectKey===key)&&clue.name===company.name&&
+      (!clue.sourcePriorityKey||!project.sourcePriorityKey||funnelReviewSamePriorityKey(clue.sourcePriorityKey,project.sourcePriorityKey))&&
+      (clue.reportRequestId||'')===(fn.reportRequestId||'');
+  }
+  if(company.deliveredClueId){
+    var exact=clues.filter(function(c){return c.id===company.deliveredClueId;});
+    return exact.length===1&&matches(exact[0])?exact[0]:null;
+  }
+  // Legacy deliveries predate deliveredClueId. Require the server-issued review
+  // record, original push list and the exact selected evidence on both sides.
+  if(!Array.isArray(fn.pushedNames)||!fn.pushedNames.some(function(n){return opsFunnelName(n)===name;}))return null;
+  var linked=clues.filter(function(clue){
+    var review=clue.review||{},product=review.product;
+    if(!matches(clue)||!/^f_review_[0-9a-f]{20}$/.test(clue.id)||review.scope!=='human_match_review_pending'||
+        !review.actor||!review.at||!review.demand||!review.demand.anchorId||!review.demand.quote||
+        !product||!product.evidenceId||typeof product.quote!=='string'||product.quote.indexOf(clue.name)<0||
+        !Array.isArray(product.urls)||!product.urls.length)return false;
+    function hasProduct(item){
+      return Array.isArray(item.evidence)&&item.evidence.some(function(row){
+        return row&&row.id===product.evidenceId&&row.quote===product.quote&&Array.isArray(row.urls)&&
+          row.urls.length===product.urls.length&&product.urls.every(function(url,i){return typeof url==='string'&&url&&row.urls[i]===url;});
+      });
+    }
+    return hasProduct(clue)&&hasProduct(company);
+  });
+  return linked.length===1&&clues.filter(function(c){return c.id===linked[0].id;}).length===1?linked[0]:null;
+}
+function opsFunnelProgress(key,project){
+  var fn=project.funnel||{},clues=opsDemandClues(key,project);
+  var totals={delivered:0,unrequested:0,processing:0,completed:0};
+  var companies=Array.isArray(fn.companies)?fn.companies:[];
+  var rows=companies.map(function(company){
+    if(company.skipReason==='duplicate')return {label:'同名已跳过 · 未推送',tone:'submitted'};
+    if(company.skipReason==='removed')return {label:'已移除 · 未推送',tone:'submitted'};
+    var clue=opsFunnelLinkedClue(key,project,company,clues);
+    if(!clue){
+      if(company.deliveredClueId||(Array.isArray(fn.pushedNames)&&fn.pushedNames.indexOf(company.name)>=0))
+        return {label:'推送记录待核对',tone:'submitted'};
+      if(clues.some(function(row){return opsFunnelName(row.name)===opsFunnelName(company.name);}))
+        return {label:'已有同名线索 · 未关联推送',tone:'submitted'};
+      return {label:'未推送',tone:'submitted'};
+    }
+    totals.delivered++;
+    var request=clue.verificationRequest;
+    if(!request||request.contract!=='docking-action-v1'||typeof request.id!=='string'||!request.id){
+      totals.unrequested++;
+      return {label:'已推送 · 未申请核验',tone:'processing'};
+    }
+    if(request.status==='completed'){
+      totals.completed++;
+      var outcome={further_contact:'具备进一步对接条件',not_suitable:'暂不适配本条需求',insufficient:'现有材料无法形成结论'};
+      return {label:'已推送 · 核验完成 · '+(outcome[request.outcome]||'结论待核对'),tone:request.outcome==='further_contact'?'feedback':'needs_info'};
+    }
+    totals.processing++;
+    return {label:'已推送 · '+({requested:'已申请核验',processing:'核验中',needs_info:'核验待补充'}[request.status]||'核验状态待核对'),tone:request.status==='needs_info'?'needs_info':'processing'};
+  });
+  return {rows:rows,totals:totals};
+}
+function opsFunnelBadge(row){
+  return '<span class="ops-receiving-badge is-'+row.tone+'" style="white-space:normal;max-width:100%">'+_authEscape(row.label)+'</span>';
+}
+function opsFunnelSummary(progress){
+  var n=progress.totals;
+  if(!n.delivered)return '<p class="ops-receiving-help">当前清单暂无可核对的推送记录。投资意向仍需独立核实。</p>';
+  return '<p class="ops-receiving-help">已推送 '+n.delivered+' 家 · 未申请核验 '+n.unrequested+' 家 · 核验待处理 '+n.processing+' 家 · 核验完成 '+n.completed+' 家。推送和核验进度仅对应本条需求，投资意向仍需独立核实。</p>';
+}
+function opsFunnelPushMessage(data){
+  var parts=[data.added.length?'本次已推送 '+data.added.length+' 家，投资意向仍待核实':'本次未新增推送'];
+  var counts={duplicate:0,removed:0,delivered:0,other:0};
+  data.skipped.forEach(function(name){
+    var reason=(data.skipReasons||{})[name];
+    if(reason==='duplicate'||reason==='removed')counts[reason]++;
+    else if((data.deliveredClueIds||{})[name])counts.delivered++;
+    else counts.other++;
+  });
+  if(counts.duplicate)parts.push('同名跳过 '+counts.duplicate+' 家');
+  if(counts.removed)parts.push('已移除 '+counts.removed+' 家');
+  if(counts.delivered)parts.push('此前已推送 '+counts.delivered+' 家');
+  if(counts.other)parts.push('跳过 '+counts.other+' 家');
+  return parts.join('，');
+}
 /* Receiving and responding are acknowledged workflow actions, not local status edits. */
 var OPS_DOCKING_DRAFTS=Object.create(null);
 function opsIsSubmittedDemand(key,project){
@@ -15603,7 +15840,10 @@ function opsIntakeStatus(project){
 }
 function opsIntakeLabel(status){return {submitted:'待受理',processing:'处理中',needs_info:'待客户补充',feedback:'已反馈'}[status]||'待受理';}
 function opsIntakeBadge(project){var status=opsIntakeStatus(project),label=status==='submitted'&&project.intake&&project.intake.lastSupplementAt?'已补充 · 待复核':opsIntakeLabel(status);return '<span class="ops-receiving-badge is-'+status+'">'+label+'</span>';}
-function opsVerificationRequests(project){return (project&&Array.isArray(project.clues)?project.clues:[]).filter(function(clue){var r=clue&&clue.verificationRequest;return r&&r.contract==='docking-action-v1'&&typeof r.id==='string'&&r.id&&['requested','processing','needs_info','completed'].indexOf(r.status)>=0;});}
+function opsVerificationRequests(project,key){
+  var records=project&&typeof opsDemandClues==='function'?opsDemandClues(key||project.id,project):project&&Array.isArray(project.clues)?project.clues:[];
+  return records.filter(function(clue){var r=clue&&clue.verificationRequest;return r&&r.contract==='docking-action-v1'&&typeof r.id==='string'&&r.id&&['requested','processing','needs_info','completed'].indexOf(r.status)>=0;});
+}
 function opsSetReceivingFilter(status){if(['all','submitted','processing','needs_info','feedback'].indexOf(status)<0)return;OPS_UI.demands.status=status;var select=document.getElementById('opsDemandStatus');if(select)select.value=status;renderOpsV2();}
 function opsReceivingOverview(){
   var keys=Object.keys(PROJECTS||{}).filter(function(key){return opsIsSubmittedDemand(key,PROJECTS[key]);}),counts={submitted:0,processing:0,needs_info:0,feedback:0},requested=0;
@@ -15638,10 +15878,38 @@ function opsCustomerActivity(key){
   var kinds={contact_log:'客户跟进记录',verification_request:'客户申请企业核验',review_demand:'需求处理回复',review_verification:'企业核验反馈',advance_stage:'项目阶段更新',supplement_demand:'客户补充材料'};
   return '<section class="ops-receiving-activity"><div class="ops-receiving-head"><div><span class="ops-receiving-eyebrow">双方协作记录</span><h3>客户材料与处理回执</h3></div><span class="ops-receiving-count">'+logs.length+' 条</span></div>'+(logs.length?'<div class="ops-receiving-timeline">'+logs.map(function(row){return '<article><div class="ops-receiving-event-head"><strong>'+_authEscape(kinds[row.kind]||row.type||'协作记录')+'</strong><span>'+_authEscape(opsDate(row.ts))+'</span></div><div class="ops-receiving-event-meta">'+_authEscape(row.actor||'未记录账号')+(row.actorRole==='admin'?' · 管理端':' · 客户端')+(row.clueName?' · '+_authEscape(row.clueName):'')+'</div>'+(row.note?'<p>'+_authEscape(row.note)+'</p>':'')+(row.owner?'<p>负责人：'+_authEscape(row.owner)+'</p>':'')+(row.nextStep?'<p>下一步：'+_authEscape(row.nextStep)+'</p>':'')+(row.outcome?'<p>本轮结论：'+_authEscape({further_contact:'具备进一步对接条件',not_suitable:'暂不适配本条需求',insufficient:'现有材料无法形成结论'}[row.outcome]||row.outcome)+'</p>':'')+(row.evidence?'<p>核验依据：'+_authEscape(row.evidence)+'</p>':'')+filesHtml(row.files)+'</article>';}).join('')+'</div>':'<p class="ops-receiving-help">客户尚未补充跟进记录。后续提交的说明、附件与处理回复将在这里保留。</p>')+'</section>';
 }
+function opsClueDetails(clue){
+  var manual=typeof dockingIsManualClue==='function'&&dockingIsManualClue(clue);
+  var origin=manual?'客户手工录入':clue.sourceResourceId?'企业资源库推送':clue.status==='ops_rec'?'管理端推荐':'历史线索';
+  var source='';
+  if(manual&&clue.sourceURL){
+    try{
+      var url=new URL(clue.sourceURL);
+      if((url.protocol==='http:'||url.protocol==='https:')&&url.hostname&&!url.username&&!url.password){
+        source='<a target="_blank" rel="noopener noreferrer" href="'+_authEscape(url.href)+'">查看客户提供的来源 ↗</a> · 内容待核实';
+      }
+    }catch(e){}
+  }
+  return '<div class="ops-receiving-context" style="overflow-wrap:anywhere">'+
+    '<div>来源　'+origin+'</div><div>主营业务　'+_authEscape(clue.kind||'未填写')+'　·　区域　'+_authEscape(clue.region||'未填写')+'</div>'+
+    '<div>线索说明　'+_authEscape(clue.reason||'未填写')+'</div>'+
+    (manual?'<div>'+(source||(clue.sourceURL?'来源链接不可用':'未提供来源链接'))+'</div>':'')+'</div>';
+}
+function opsManualCluesPanel(key,project){
+  var requests=opsVerificationRequests(project,key);
+  var pending=opsDemandClues(key,project).filter(function(clue){
+    return dockingIsManualClue(clue)&&requests.indexOf(clue)===-1;
+  });
+  if(!pending.length)return '';
+  return '<section class="ops-receiving-verifications" aria-label="尚未申请核验的手工线索">'+
+    '<div class="ops-receiving-head"><h3>客户手工录入 · 未申请核验</h3><span class="ops-receiving-count">'+pending.length+' 条</span></div>'+
+    '<p class="ops-receiving-help">仅供了解客户提供的线索。客户申请核验后，可在企业核验区逐家回复。</p>'+
+    pending.map(function(clue){return '<article class="ops-verification-card"><h4 style="overflow-wrap:anywhere">'+_authEscape(clue.name||'未记录企业名称')+'</h4>'+opsClueDetails(clue)+'</article>';}).join('')+'</section>';
+}
 function opsVerificationPanel(key,project){
-  var clues=opsVerificationRequests(project);if(!clues.length)return '';
+  var clues=opsVerificationRequests(project,key);if(!clues.length)return '';
   var labels={requested:'待处理',processing:'核验中',needs_info:'待补充',completed:'已反馈'},outcomes={further_contact:'具备进一步对接条件',not_suitable:'暂不适配本条需求',insufficient:'现有材料无法形成结论'};
-  return '<section class="ops-receiving-verifications"><div class="ops-receiving-head"><div><span class="ops-receiving-eyebrow">客户申请 · 企业核验</span><h3>逐家核对，逐家回复</h3></div><span class="ops-receiving-count">'+clues.length+' 家</span></div>'+clues.map(function(clue){var r=clue.verificationRequest,draft=opsDockingDraft('verification',key,clue.id),v=draft.values,token=key+'-'+clue.id;return '<article class="ops-verification-card"><div class="ops-receiving-head"><div><h4>'+_authEscape(clue.name||'未记录企业名称')+'</h4><p class="ops-receiving-help">申请人 '+_authEscape(r.requestedBy||'未记录')+' · '+_authEscape(opsDate(r.requestedAt))+'</p></div><span class="ops-receiving-badge is-'+(r.status==='completed'?'feedback':r.status==='needs_info'?'needs_info':'processing')+'">'+labels[r.status]+'</span></div>'+(clue.reason?'<p class="ops-receiving-context">客户提供的线索说明：'+_authEscape(clue.reason)+'</p>':'')+
+  return '<section class="ops-receiving-verifications"><div class="ops-receiving-head"><div><span class="ops-receiving-eyebrow">客户申请 · 企业核验</span><h3>逐家核对，逐家回复</h3></div><span class="ops-receiving-count">'+clues.length+' 家</span></div>'+clues.map(function(clue){var r=clue.verificationRequest,draft=opsDockingDraft('verification',key,clue.id),v=draft.values,token=key+'-'+clue.id;return '<article class="ops-verification-card"><div class="ops-receiving-head"><div><h4>'+_authEscape(clue.name||'未记录企业名称')+'</h4><p class="ops-receiving-help">申请人 '+_authEscape(r.requestedBy||'未记录')+' · '+_authEscape(opsDate(r.requestedAt))+'</p></div><span class="ops-receiving-badge is-'+(r.status==='completed'?'feedback':r.status==='needs_info'?'needs_info':'processing')+'">'+labels[r.status]+'</span></div>'+opsClueDetails(clue)+
       (r.reply?'<div class="ops-receiving-current"><strong>'+_authEscape(outcomes[r.outcome]||labels[r.status])+'</strong><p>'+_authEscape(r.reply)+'</p>'+(r.evidence?'<p><b>核验依据</b>'+_authEscape(r.evidence)+'</p>':'')+'</div>':'')+
       '<div class="ops-receiving-form"><label>核验状态<select id="verification-status-'+_authEscape(token)+'" onchange="'+opsDockingField('verification',key,clue.id,'status')+'">'+[['processing','开始 / 继续核验'],['needs_info','需要补充信息'],['completed','反馈核验结论']].map(function(item){return '<option value="'+item[0]+'"'+(v.status===item[0]?' selected':'')+'>'+item[1]+'</option>';}).join('')+'</select></label><label>本轮结论<select id="verification-outcome-'+_authEscape(token)+'" onchange="'+opsDockingField('verification',key,clue.id,'outcome')+'"><option value="">完成核验时选择</option>'+Object.keys(outcomes).map(function(value){return '<option value="'+value+'"'+(v.outcome===value?' selected':'')+'>'+outcomes[value]+'</option>';}).join('')+'</select></label>'+
       '<label class="is-wide">回复与待办<textarea id="verification-note-'+_authEscape(token)+'" rows="3" maxlength="10000" placeholder="说明本次实际核对的情况，以及需要客户配合的事项" oninput="'+opsDockingField('verification',key,clue.id,'note')+'">'+_authEscape(v.note)+'</textarea></label><label class="is-wide">核验依据<textarea id="verification-evidence-'+_authEscape(token)+'" rows="2" maxlength="10000" placeholder="记录来源、核对日期、产品适配情况和仍未确认的事项；完成核验时必填" oninput="'+opsDockingField('verification',key,clue.id,'evidence')+'">'+_authEscape(v.evidence)+'</textarea></label></div><p class="ops-receiving-help">“具备进一步对接条件”仅表示可继续沟通，不代表企业已确认投资意向。</p><div class="ops-receiving-submit"><p id="verification-error-'+_authEscape(token)+'" role="alert">'+_authEscape(draft.error)+'</p><button type="button" id="verification-save-'+_authEscape(token)+'" class="ops-ui-button is-primary"'+(draft.pending?' disabled':'')+' onclick="'+dockingActionCall('opsSaveVerification',[key,clue.id])+'">'+(draft.pending?'正在保存…':'保存核验反馈')+'</button></div></article>';}).join('')+'</section>';
@@ -15681,6 +15949,198 @@ async function opsSaveStageAction(key,target,note){
   try{var result=await dockingSendWorkflow(body);if(!result)return false;delete OPS_DOCKING_DRAFTS[draft.mapKey];var field=document.getElementById('stage-note-'+key);if(field)field.value='';if(typeof renderOpsV2==='function')renderOpsV2();toast('阶段更新已保存，客户端可查看');return true;}
   catch(error){draft.uncertain=!error.definitive;toast(error.message||'阶段更新尚未保存，请重试。');return false;}
   finally{draft.pending=false;}
+}
+/* The resource belongs to the enterprise. The verdict and events belong to
+   one exact demand/clue pair, never to an entire company or a name match. */
+function opsEnterpriseLinks(entity){
+  return (entity&&Array.isArray(entity.demandLinks)?entity.demandLinks:[]).filter(function(link){
+    return link&&typeof link.projectKey==='string'&&typeof link.clueId==='string';
+  });
+}
+function opsEnterpriseOrigin(link){
+  return link.source==='manual_entry'?'客户录入':link.source==='ai_funnel'?'AI 候选推送':'资源库推送';
+}
+function opsEnterpriseVerdict(link){
+  if(link.verificationStatus==='completed'){
+    if(link.verificationOutcome==='further_contact')return '具备进一步对接条件';
+    if(link.verificationOutcome==='not_suitable')return '暂不适配本条需求';
+    if(link.verificationOutcome==='insufficient')return '现有材料无法形成结论';
+    return '已反馈';
+  }
+  return ({requested:'待处理',processing:'核验中',needs_info:'待补充'})[link.verificationStatus]||'未申请核验';
+}
+function opsEnterpriseFilterMatches(entity,state){
+  if(state==='unclaimed')return entity.linkedOnly===true;
+  if(state==='delivered')return (entity.matches||[]).some(function(m){return m&&m.pushed===true;})||
+    opsEnterpriseLinks(entity).some(function(l){return l.pushed===true;});
+  if(!state||state==='all')return true;
+  return opsEnterpriseLinks(entity).some(function(link){
+    if(state==='active')return ['requested','processing','needs_info'].indexOf(link.verificationStatus)>=0;
+    if(state==='completed')return link.verificationStatus==='completed';
+    return state==='contacts'&&link.contactCount>0;
+  });
+}
+function opsEnterpriseFilterBar(){
+  var items=[['all','全部'],['unclaimed','待认领'],['delivered','已推送'],['active','待处理核验'],['completed','已反馈'],['contacts','有跟进']];
+  return '<div class="ent-flow-filters" role="group" aria-label="企业流转筛选">'+items.map(function(pair){
+    var count=OPS_ENT.filter(function(e){return opsEnterpriseFilterMatches(e,pair[0]);}).length;
+    return '<button type="button" aria-pressed="'+((window._opsEntFlow||'all')===pair[0])+'" onclick="'+opsHandler('opsFilterEnterpriseFlow',pair[0])+'">'+pair[1]+' <b>'+count+'</b></button>';
+  }).join('')+'</div>';
+}
+function opsFilterEnterpriseFlow(value){window._opsEntFlow=value;opsEntRefreshList();}
+function opsEnterpriseSearchText(e){
+  return opsEnterpriseLinks(e).map(function(l){
+    return [l.city,l.demandTitle,l.stageName,l.clueName,l.owner,opsEnterpriseOrigin(l),opsEnterpriseVerdict(l)].join(' ');
+  }).join(' ');
+}
+function opsEnterpriseEventHtml(event){
+  var kind={verification_request:'客户申请核验',contact_log:'客户跟进',review_demand:'需求处理',review_verification:'企业核验反馈',advance_stage:'项目阶段更新',supplement_demand:'客户补充材料',manual_entry:'客户录入',delivery:'推送企业'};
+  var label=kind[event.kind]||'企业关联';
+  if(event.kind==='review_verification')label+=' · '+opsEnterpriseVerdict({verificationStatus:event.status,verificationOutcome:event.outcome});
+  if(event.kind==='advance_stage'&&event.to)label+=' · 阶段 '+event.to;
+  var actor=event.actor||(event.actorRole==='admin'?'运营端':'');
+  return '<li><div><strong>'+_authEscape(label)+'</strong><span>'+_authEscape(actor)+' · '+_authEscape(opsDate(event.ts))+'</span></div>'+
+    (event.note?'<p>'+_authEscape(event.note)+'</p>':'')+(event.evidence?'<p>核验依据　'+_authEscape(event.evidence)+'</p>':'')+'</li>';
+}
+function opsEnterpriseLinkHtml(link){
+  var events=Array.isArray(link.events)?link.events.filter(Boolean):[];
+  var meta=[opsEnterpriseOrigin(link),link.stageName,link.owner?'负责人 '+link.owner:'',Number(link.contactCount||0)+' 条跟进'].filter(Boolean);
+  var status=link.verificationStatus==='completed'?'已反馈 · '+opsEnterpriseVerdict(link):opsEnterpriseVerdict(link);
+  var action=_authEscape('opsEnterpriseOpenProject('+JSON.stringify(link.projectKey)+','+JSON.stringify(link.clueId)+')');
+  return '<section class="ent-flow-link">'+
+    '<div class="ent-flow-title"><strong>'+_authEscape([link.city,link.demandTitle].filter(Boolean).join(' · '))+'</strong>'+
+    '<button class="ent-flow-open" onclick="'+action+'">查看项目 ↗</button></div>'+
+    '<div class="ent-flow-meta">'+_authEscape(meta.join(' · '))+'</div>'+
+    '<span class="ent-flow-status'+(link.verificationStatus==='completed'?' is-complete':'')+'">'+_authEscape(status)+'</span>'+
+    (link.verificationReply?'<p>核验回复　'+_authEscape(link.verificationReply)+'</p>':'')+
+    (link.nextStep?'<p>下一步　'+_authEscape(link.nextStep)+'</p>':'')+
+    (events.length?'<details><summary>流转记录 · '+events.length+' 条</summary><ol>'+events.map(opsEnterpriseEventHtml).join('')+'</ol></details>':'')+'</section>';
+}
+function opsEnterpriseFlowHtml(entity){
+  var links=opsEnterpriseLinks(entity);
+  if(!links.length)return '';
+  return '<div class="ent-flow">'+links.map(opsEnterpriseLinkHtml).join('')+'</div>';
+}
+function opsEnterpriseOpenProject(key,clueId){
+  var p=Object.prototype.hasOwnProperty.call(PROJECTS,key)?PROJECTS[key]:null;
+  if(!p||!opsIsSubmittedDemand(key,p)||!(p.clues||[]).some(function(c){return c&&c.id===clueId;})){
+    toast('这条企业关联已变化，请刷新企业资源库。');return false;
+  }
+  OPS_UI.demands.query=p.demandTitle||p.topic||'';OPS_UI.demands.city=p.city||'';OPS_UI.demands.status='all';
+  if(!window.__opsProjOpen)window.__opsProjOpen=Object.create(null);
+  if(!window.__opsCityOpen)window.__opsCityOpen=Object.create(null);
+  window.__opsProjOpen[key]=true;window.__opsCityOpen[p.city]=true;opsGo('demands');
+  var focus=document.getElementById('verification-status-'+key+'-'+clueId);
+  if(!focus&&document.querySelectorAll)focus=Array.from(document.querySelectorAll('[data-demand-project-key]')).find(function(row){return row.getAttribute('data-demand-project-key')===key;});
+  if(focus&&focus.scrollIntoView)focus.scrollIntoView({block:'center'});
+  return true;
+}
+
+/* Keep server-owned relations out of generic browser writes. They are
+   reconstructed from the exact delivered clue and its workflow history. */
+function opsEnterpriseInput(row){
+  var input=Object.assign({},row);
+  delete input.demandLinks;
+  return input;
+}
+function opsEnterpriseReceipt(result){
+  if(!AUTH||AUTH.scope!=='admin'||!Array.isArray(result.enterpriseUpdates))return;
+  var updates=new Map();
+  result.enterpriseUpdates.forEach(function(row){
+    if(row&&row.id!=null&&opsEnterpriseLinks(row).some(function(link){return link.projectKey===result.projectKey;})){
+      updates.set(String(row.id),row);
+    }
+  });
+  if(!updates.size)return;
+  OPS_ENT=OPS_ENT.map(function(row){
+    var id=String(row.id),update=updates.get(id);
+    if(!update)return row;
+    updates.delete(id);
+    // This receipt concerns workflow activity only. Never roll back a more
+    // recent profile edit, or the result of another enterprise's action.
+    if(row.entityRevision!=null&&update.entityRevision!==row.entityRevision)return row;
+    return update;
+  });
+  updates.forEach(function(row,id){
+    if((window.DELETED_OPS_ENT||[]).indexOf(id)<0)OPS_ENT.push(row);
+  });
+}
+function opsEnterpriseClaim(idx){
+  var e=OPS_ENT[idx];if(!e||!e.linkedOnly||!e.id)return;
+  var target=enterpriseFillTarget(e);
+  var ids=opsEnterpriseLinks(e).map(function(l){return l.projectKey;});
+  var same=OPS_ENT.filter(function(other){
+    return other.id!=null&&!other.linkedOnly&&String(other.name||'').trim()===String(e.name).trim()&&
+      !opsEnterpriseLinks(other).some(function(l){return ids.indexOf(l.projectKey)>=0;});
+  });
+  var choice=same.length?'<label>归档方式<select id="entFlowChoice"><option value="">请选择核对结果</option>'+
+    '<option value="new">独立建档，保留为另一家企业</option>'+same.map(function(other,i){
+      return '<option value="'+i+'">关联现有档案 · '+_authEscape([other.name,other.region,other.kind,other.id].filter(Boolean).join(' / '))+'</option>';
+    }).join('')+'</select></label>':'';
+  var draft={target:target,same:same.map(function(other){return {id:String(other.id),revision:enterpriseFillRevision(other)};}),pending:false};
+  window._opsEnterpriseClaim=draft;
+  openModal('认领企业档案','<div class="ent-flow-review"><strong>'+_authEscape(e.name)+'</strong><p>'+
+    _authEscape([e.kind,e.region].filter(Boolean).join(' · '))+'</p><p>标签　'+_authEscape((e.tags||[]).join('、')||'暂无')+'</p>'+choice+'</div>'+
+    '<p>请先核对企业主体与标签。认领后可以参与其他项目的匹配，仍需逐项核实产品和意向。不会自动向客户推送。</p>'+
+    (same.length?'<p>关联同名档案时保留已有资料，并将本条需求及流转记录关联到所选档案。</p>':'')+
+    '<div role="alert" id="entFlowError" class="ent-flow-error"></div>',
+    '<button class="secondary-button" onclick="closeModal()">取消</button>'+
+    '<button class="primary-button" id="entFlowSave" onclick="opsConfirmEnterpriseClaim()">确认认领</button>',
+    function(){if(window._opsEnterpriseClaim===draft)window._opsEnterpriseClaim=null;});
+}
+async function opsConfirmEnterpriseClaim(){
+  var draft=window._opsEnterpriseClaim;
+  if(!draft||draft.pending)return false;
+  var e=currentEnterpriseFillTarget(draft.target),choice=document.getElementById('entFlowChoice');
+  function fail(message){var box=document.getElementById('entFlowError');if(box)box.textContent=message;return false;}
+  if(!e||!e.linkedOnly)return fail('档案已变化，请刷新再核对。');
+  var selected=choice&&choice.value;
+  if(draft.same.length&&!selected)return fail('请核对同名企业并选择归档方式。');
+  var target=null;
+  if(selected&&selected!=='new'){
+    var expected=draft.same[Number(selected)];
+    var matches=OPS_ENT.filter(function(other){return expected&&String(other.id)===expected.id;});
+    target=matches[0];
+    if(matches.length!==1||target.linkedOnly||enterpriseFillRevision(target)!==expected.revision)return fail('同名档案已变化，请重新核对。');
+  }
+  draft.pending=true;
+  var input=Object.assign(opsEnterpriseInput(e),{linkedOnly:false,promoteConfirmed:true});
+  if(target)input.promoteTargetId=String(target.id);
+  try{
+    return await opsEnterpriseWrite(input,target||e,draft,'企业已认领，可按具体需求匹配。');
+  }finally{draft.pending=false;}
+}
+async function opsEnterpriseWrite(input,target,draft,message){
+  if(!AUTH||AUTH.scope!=='admin'||!window._opsDataReady||opsEnterpriseWrite.pending)return false;
+  if(typeof WORKSPACE_SYNC!=='undefined'&&WORKSPACE_SYNC.pending){toast('请先完成上一次同步再保存档案。');return false;}
+  var epoch=_authEpoch,user=AUTH.user,button=document.getElementById(input.promoteConfirmed?'entFlowSave':'entEditSave');
+  var links=opsEnterpriseLinks(OPS_ENT.find(function(e){return String(e.id)===String(input.id);}));
+  var current=function(){return _authContextCurrent(epoch,user)&&AUTH&&AUTH.scope==='admin';};
+  var active=function(){return draft===(input.promoteConfirmed?window._opsEnterpriseClaim:window._opsEnterpriseEdit);};
+  var sequence=typeof WORKSPACE_SYNC!=='undefined'?WORKSPACE_SYNC.sequence:0;
+  opsEnterpriseWrite.pending=true;if(button)button.disabled=true;
+  window._serverRestoreSeq=(window._serverRestoreSeq||0)+1;
+  try{
+    var result=await _authJson('/api/sync',{OPS_ENT:[input],RESET_GEN:RESET_GEN});
+    if(!current())return false;
+    if(result.rejected)throw new Error('工作区版本已更新，请刷新后重试。');
+    if(typeof WORKSPACE_SYNC!=='undefined'&&sequence!==WORKSPACE_SYNC.sequence)throw new Error('还有新的操作，请刷新核对保存结果。');
+    if(!await restoreFromServer()||!current())throw new Error('暂时无法确认档案保存结果，请刷新核对。');
+    var record=OPS_ENT.find(function(row){return String(row.id)===String(target.id);});
+    var confirmed=record&&(input.promoteConfirmed?!record.linkedOnly&&links.length&&links.every(function(l){
+      return opsEnterpriseLinks(record).some(function(r){return r.projectKey===l.projectKey&&r.clueId===l.clueId;});
+    }):enterpriseFillRevision(record)===enterpriseFillRevision(input));
+    if(!confirmed)throw new Error('未读到本次更改，请重新打开档案核对。');
+    if(active())closeModal();
+    if(input.promoteConfirmed&&window._opsEntFlow==='unclaimed')window._opsEntFlow='all';
+    renderOpsV2();toast(message);return true;
+  }catch(error){
+    if(current()){
+      var box=active()&&document.getElementById('entFlowError');
+      if(box)box.textContent=error.message;else toast(error.message);
+    }
+    return false;
+  }finally{opsEnterpriseWrite.pending=false;if(button)button.disabled=false;}
 }
 /* Resource delivery uses the same source and demand review as the AI list. */
 function opsEntManualPushModal(idx){
@@ -15861,7 +16321,7 @@ function opsEntDoManualPush(){resourceReviewStartFromSelection();}
     Array.from(grid.children).forEach(function (card) {
       card.classList.add('hxz-enterprise-card'); card.removeAttribute('style');
       var actions = card.lastElementChild; if (!actions) return; actions.className = 'hxz-enterprise-actions'; actions.removeAttribute('style');
-      var primary = actions.querySelector('[onclick^="opsEntManualPushModal"]');
+      var primary = actions.querySelector('[onclick^="opsEntManualPushModal"]') || actions.querySelector('[onclick^="opsEnterpriseClaim"]');
       if (primary) { primary.className = 'ops-ui-button is-primary'; primary.removeAttribute('style'); actions.prepend(primary); }
       Array.from(actions.querySelectorAll('button')).forEach(function (b) {
         if (b === primary) return;

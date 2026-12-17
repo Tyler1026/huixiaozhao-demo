@@ -402,6 +402,8 @@ def resource_review_preview(body, state):
         resources = [r for r in state.get('OPS_ENT', []) if isinstance(r, dict) and str(r.get('id', '')) == rid]
         if len(resources) != 1 or not isinstance(resources[0].get('name'), str) or not resources[0]['name'].strip():
             raise AuthError(409, 'resource_changed', '资源企业编号已变化，请刷新后重新选择')
+        if resources[0].get('linkedOnly') or rid in (state.get('DELETED_OPS_ENT') or []):
+            raise AuthError(409, 'resource_unavailable', '请选择已认领的有效资源企业')
         name = resources[0]['name'].strip()
         if _key(name) in selected_names:
             raise AuthError(409, 'resource_changed', '所选资源包含同名企业，请选择一个明确的资源编号')
@@ -500,7 +502,8 @@ def review_and_push(body, state, actor):
         # /api/sync can update stored candidates. Their derived description,
         # category, source and scores are not trusted even when evidence is
         # unchanged. Re-project only the verified identity and current refs.
-        fresh = ground_funnel({'companies': [{'name': name, 'evidence_ids': [r['id'] for r in evidence]}]}, list(catalog.values()), context)
+        fresh = ground_funnel({'companies': [{'name': name, 'kind': c.get('kind'), 'region': c.get('region'),
+                                                'evidence_ids': [r['id'] for r in evidence]}]}, list(catalog.values()), context)
         item = fresh['companies'][0]
         if resource_mode:
             item['resourceId'] = c['resourceId']
@@ -510,15 +513,21 @@ def review_and_push(body, state, actor):
         checked.append(item)
     now = __import__('time').time_ns() // 1_000_000
     clues = project.setdefault('clues', [])
-    existing = {_key(c.get('name', '')) for c in clues if isinstance(c, dict)}
+    from .enterprise_links import delivery_result, refresh_enterprise_links, reviewed_clue_id
     tombs = set(state.get('DELETED_CLUES') or [])
-    from .sync_merge import _clue_tombstoned
-    added, skipped = [], []
+    added, skipped, delivered, reasons = [], [], {}, {}
     for c in checked:
-        nk = _key(c['name'])
-        if nk in existing or _clue_tombstoned(key, c, tombs):
-            skipped.append(c['name']); continue
-        cid = 'f_review_'+hashlib.sha256((key+'\0'+nk).encode()).hexdigest()[:20]
+        name = c['name']
+        previous, skip = delivery_result(key, c, [r for r in clues if isinstance(r, dict)],
+                                         tombs, context['reportRequestId'])
+        if previous or skip:
+            skipped.append(name)
+            if previous:
+                delivered[name] = previous
+            else:
+                reasons[name] = skip
+            continue
+        cid = reviewed_clue_id(key, name)
         review = c['match_review']
         clues.append({'id': cid, 'name': c['name'], 'kind': c.get('kind', ''), 'region': c.get('region', ''),
             'gap': (context.get('selectedPriority') or {}).get('focus') or context['topic'],
@@ -533,8 +542,14 @@ def review_and_push(body, state, actor):
                        'product': review['product'], 'demand': review['demand']},
             'sourceResourceId': c.get('resourceId'),
             'reportRequestId': context['reportRequestId']})
-        existing.add(nk); added.append(c['name'])
+        delivered[name] = cid
+        added.append(name)
     if not resource_mode:
+        for item in checked:
+            name = item['name']
+            if name in reasons:
+                candidates[name]['skipReason'] = reasons[name]
+        funnel.setdefault('pushed', False)
         # Restore metadata only after every source and human review has passed.
         # Invalid submissions must not mutate either binding or candidate data.
         if repair_binding:
@@ -542,29 +557,9 @@ def review_and_push(body, state, actor):
                           sourcePriorityKey=context['sourcePriorityKey'],
                           demandTitle=context.get('demandTitle', ''),
                           binding_contract='demand-funnel-binding-v1')
-        funnel['pushed'] = bool(added or skipped)
-        funnel['pushedAt'] = now
-        funnel['pushedNames'] = list(dict.fromkeys((funnel.get('pushedNames') or [])+added))
-    else:
-        # Record only an actual current-resource delivery (or its exact
-        # idempotent predecessor). Name-only duplicates and tombstones cannot
-        # upgrade a different resource's delivery status.
-        for c in checked:
-            delivered = any(_key(clue.get('name', '')) == _key(c['name'])
-                            and clue.get('sourceResourceId') == c['resourceId']
-                            and clue.get('reportRequestId') == context['reportRequestId']
-                            for clue in clues if isinstance(clue, dict))
-            if not delivered:
-                continue
-            resource = next(r for r in state['OPS_ENT'] if isinstance(r, dict) and str(r.get('id', '')) == c['resourceId'])
-            matches = resource.setdefault('matches', [])
-            exact = [m for m in matches if isinstance(m, dict) and m.get('projKey') == key and (not m.get('city') or m['city'] == context['city'])]
-            if exact:
-                for match in exact:
-                    match['pushed'] = True
-            else:
-                matches.append({'projKey': key, 'city': context['city'], 'pushed': True, 'evidenceStatus': 'pending'})
-    return {'ok': True, 'added': added, 'skipped': skipped, 'projectKey': key, 'status': 'pending_investment_verification'}
+    refresh_enterprise_links(state)
+    return {'ok': True, 'added': added, 'skipped': skipped, 'deliveredClueIds': delivered,
+            'skipReasons': reasons, 'projectKey': key, 'status': 'pending_investment_verification'}
 
 
 def ground_chain(obj, catalog, context):
