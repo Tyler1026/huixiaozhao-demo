@@ -37,11 +37,16 @@ def merge_ops_enterprise_tombs(existing, incoming):
 
 def apply_ops_enterprise_tombs(state, tombs):
     """Filter after normal merging so even stale administrator tabs cannot revive IDs."""
+    from .enterprise_links import refresh_enterprise_links
     if not tombs:
-        return
+        return refresh_enterprise_links(state)
     deleted = set(tombs)
     rows = state.get('OPS_ENT', [])
     if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
         raise ValueError('stored OPS_ENT must be a list of enterprise objects')
+    for row in rows:
+        if _enterprise_id(row.get('id')) in deleted and isinstance(row.get('claimedOrigins'), dict):
+            deleted.update(row['claimedOrigins'])
     state['OPS_ENT'] = [row for row in rows if _enterprise_id(row.get('id')) not in deleted]
-    state['DELETED_OPS_ENT'] = tombs
+    state['DELETED_OPS_ENT'] = sorted(deleted)
+    refresh_enterprise_links(state)

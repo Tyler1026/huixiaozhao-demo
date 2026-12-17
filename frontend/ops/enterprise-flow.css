@@ -1,0 +1,25 @@
+.ent-flow-filters{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:10px 18px;background:#fff;border:1px solid #e5eaf2;border-top:0;border-radius:0 0 12px 12px}
+.ent-flow-filters button,.ent-flow-open{font:inherit;font-size:12px;color:#50637c;background:transparent;border:0;padding:7px 10px;cursor:pointer;border-radius:7px}
+.ent-flow-filters button[aria-pressed=true],.ent-flow-filters button:hover,.ent-flow-open:hover{color:#184cc4;background:#edf4ff}
+.ent-flow-filters b{margin-left:3px;font-weight:600;font-variant-numeric:tabular-nums}
+.ent-flow{display:grid;gap:10px;margin:14px 0 0;min-width:0}
+.ent-flow-link,.ent-flow-review{font-size:12px;line-height:1.65;overflow-wrap:anywhere;background:#f7faff;border:1px solid #e2ebf8;padding:13px 15px;border-radius:10px;color:#385276}
+.ent-flow-title,.ent-flow-link li>div{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.ent-flow-title strong{font-size:13px;color:#213d62}
+.ent-flow-open{color:#2259c5;white-space:nowrap;flex-shrink:0;padding:3px 5px}
+.ent-flow-meta,.ent-flow-link li span{color:#5b6e87}
+.ent-flow-status{display:inline-block;border-radius:6px;background:#fff1d5;color:#805217;padding:2px 7px;margin-top:6px}
+.ent-flow-status.is-complete{background:#e1f4ec;color:#1c6853}
+.ent-flow-link p{margin:6px 0;white-space:pre-wrap}
+.ent-flow-link details{border-top:1px solid #e2ebf8;padding-top:8px;margin-top:10px}
+.ent-flow-link summary{cursor:pointer;color:#305998;font-weight:550}
+.ent-flow-link ol{list-style:none;margin:8px 0 0;padding:0 3px 0 12px;border-left:2px solid #d2e2f8;max-height:340px;overflow-y:auto}
+.ent-flow-link li{padding:6px 0}
+.ent-flow-link li>div{flex-wrap:wrap;gap:2px 8px}
+.ent-flow-review{font-size:14px;margin-bottom:16px}
+.ent-flow-review select{display:block;width:100%;padding:8px;margin-top:8px;color:#244264;border:1px solid #ccdcef;background:white;border-radius:6px}
+.ent-flow-error{color:#b42318;white-space:pre-wrap;font-size:13px}
+.hxz-enterprise-card{overflow-wrap:anywhere}
+.hxz-enterprise-actions{margin-top:auto}
+.hxz-enterprise-card>.ent-flow+.hxz-enterprise-actions{margin-top:14px}
+@media(max-width:760px){.ent-flow-filters{padding:10px}.ent-flow-title{flex-wrap:wrap;gap:3px}}

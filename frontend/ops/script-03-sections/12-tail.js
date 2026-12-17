@@ -75,7 +75,7 @@ function confirmFunnelReview(projKey,n){
   confirmFunnelReview.pending=true;
   fetch('/api/funnel-review-push',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
   .then(function(resp){return resp.json().then(function(data){if(!resp.ok||!data.ok)throw new Error(data.message||'未保存，请重试');return data;});})
-  .then(function(data){if(pushFunnelTopToGov.review===review){closeModal();pushFunnelTopToGov.review=null;}toast('已推送 '+data.added.length+' 家人工待核线索；投资意向仍未知'+(data.skipped.length?'，跳过 '+data.skipped.length+' 家重复或已移除企业':''));if(typeof restoreFromServer==='function')restoreFromServer(function(){render();});})
+  .then(function(data){if(pushFunnelTopToGov.review===review){closeModal();pushFunnelTopToGov.review=null;}toast(typeof opsFunnelPushMessage==='function'?opsFunnelPushMessage(data):(data.added.length?'已推送 '+data.added.length+' 家，投资意向仍待核实':'本次未新增推送'));if(typeof restoreFromServer==='function')restoreFromServer(function(){render();});})
   .catch(function(e){fail(e.message);})
   .then(function(){confirmFunnelReview.pending=false;});
 }
@@ -121,6 +121,7 @@ function funnelReviewAnchorChange(i){
 
 function resourceReviewChooseProject(resourceIds){
   if(!Array.isArray(resourceIds)||!resourceIds.length||resourceIds.some(function(id){return !id;})){toast('请先保存有唯一编号的资源企业');return;}
+  if(resourceIds.some(function(id){return OPS_ENT.some(function(e){return e.linkedOnly&&String(e.id)===String(id);});})){toast('请先核对并认领企业，再选择其他需求。');return;}
   var ids=resourceIds.map(String),keys=Object.keys(PROJECTS).filter(function(k){return PROJECTS[k]&&PROJECTS[k].isDemand&&PROJECTS[k].topic;});
   resourceReviewChooseProject.selection={ids:ids,keys:keys};
   var labels=keys.map(function(k){var p=PROJECTS[k];return [p.city,industryDemandProjectTitle(p)].filter(Boolean).join(' / ');});
@@ -137,7 +138,7 @@ function resourceReviewStartFromSelection(){
 }
 function resourceReviewChooseResources(key){
   if(!PROJECTS[key]){toast('请选择确切项目');return;}
-  var rows=(typeof OPS_ENT!=='undefined'?OPS_ENT:[]).filter(function(e){return e&&e.id&&e.name;});
+  var rows=(typeof OPS_ENT!=='undefined'?OPS_ENT:[]).filter(function(e){return e&&!e.linkedOnly&&e.id&&e.name;});
   resourceReviewChooseResources.selection={key:key,ids:rows.map(function(e){return String(e.id);})};
   var list=rows.map(function(e,i){return '<label style="display:block;margin:8px 0"><input id="resourceReviewPick-'+i+'" type="checkbox"> '+_authEscape(e.name)+'</label>';}).join('');
   openModal('选择要逐家复核的资源企业','<p>'+_authEscape((PROJECTS[key].city||'')+' / '+PROJECTS[key].topic)+'。每次最多选择8家，不默认勾选；缺少当前工作区原文的企业不能推送。</p>'+list,
@@ -451,16 +452,22 @@ function showFunnelPyramid(k){
   var p=PROJECTS[k]||{}; var fn=p.funnel;
   if(fn&&fn.evidence_contract!=='saved-excerpts-v1'){toast('旧材料清单未核对来源，请重新分析');return;}
   if(!fn||!fn.companies||!fn.companies.length){ toast('暂无漏斗数据'); return; }
-  if(fn.companies.some(function(c){return c.ranking_status==='ai_inference';})){
-    openModal('企业匹配排名 · AI研判', '<p>'+_authEscape(fn.notice||'分数用于候选跟进排序；投资意向和企业实力未核实。')+'</p>'+fn.companies.map(function(c,i){return '<section style="padding:12px 0;border-bottom:1px solid #e2e8f0"><strong>#'+(i+1)+' '+_authEscape(c.name)+' · '+_authEscape(c.ranking_score)+'分</strong><p>'+_authEscape(c.score_reason||'')+'</p><p>待核：'+_authEscape(c.verification_gaps||'')+'</p>'+funnelEvidenceLinks(c)+'</section>';}).join(''),'<button class="ghost-button" onclick="closeModal()">关闭</button>');
+  var progress=opsFunnelProgress(k,p),summary=opsFunnelSummary(progress);
+  var ranked=fn.companies.some(function(c){return c.ranking_status==='ai_inference';});
+  if(ranked||fn.companies.some(function(c){return !Number.isFinite(c.fit_score);})){
+    var note=ranked?(fn.notice||'分数用于候选跟进排序；投资意向和企业实力未核实。'):'没有可追溯的综合评分依据，不将未知值当作零分或分为 S/A/B 级。';
+    var rows=fn.companies.map(function(c,i){
+      var score=c.ranking_status==='ai_inference'&&Number.isFinite(c.ranking_score)?c.ranking_score+'分':'评分待核';
+      return '<section style="padding:12px 0;border-bottom:1px solid #e2e8f0;overflow-wrap:anywhere">'+
+        '<strong>#'+(i+1)+' '+_authEscape(c.name)+' · '+score+'</strong> '+opsFunnelBadge(progress.rows[i])+
+        '<p>'+_authEscape(c.score_reason||c.fit||'')+'</p>'+
+        (c.verification_gaps?'<p>初筛待核项　'+_authEscape(c.verification_gaps)+'</p>':'')+funnelEvidenceLinks(c)+'</section>';
+    }).join('');
+    openModal(ranked?'企业匹配排名 · AI研判':'材料待筛选 · 尚未进行事实评分','<p>'+_authEscape(note)+'</p>'+summary+rows,
+      '<button class="ghost-button" onclick="closeModal()">关闭</button>');
     return;
   }
-  if(fn.companies.some(function(c){return c.fit_score==null;})){
-    openModal('材料待筛选 · 尚未进行事实评分','<p>没有可追溯的综合评分依据，不将未知值当作零分或分为 S/A/B 级。</p>'+fn.companies.map(function(c){return '<section><strong>'+_authEscape(c.name)+'</strong><p>'+_authEscape(c.fit||'')+'</p>'+funnelEvidenceLinks(c)+'</section>';}).join(''),'<button class="ghost-button" onclick="closeModal()">关闭</button>');
-    return;
-  }
-
-  var esc=function(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');};
+  var esc=_authEscape;
   var S=[],A=[],B=[];
   fn.companies.forEach(function(c){ var sc=c.fit_score||0; if(sc>=85)S.push(c); else if(sc>=70)A.push(c); else B.push(c); });
   [S,A,B].forEach(function(arr){ arr.sort(function(a,b){return (b.fit_score||0)-(a.fit_score||0);}); });
@@ -471,9 +478,9 @@ function showFunnelPyramid(k){
   ];
   var body=tiers.map(function(t){
     var chips = t.list.length ? t.list.map(function(c){
-      return '<span title="'+esc((c.region||'')+(c.region?' · ':'')+(c.name||''))+'" style="display:inline-flex;align-items:center;gap:7px;padding:6px 11px;background:#fff;border:1px solid '+t.border+';border-radius:999px;font-size:12px;line-height:1.15;box-shadow:0 1px 2px rgba(11,24,59,.04)">'+
+      return '<span title="'+esc((c.region||'')+(c.region?' · ':'')+(c.name||''))+'" style="display:inline-flex;align-items:center;gap:7px;flex-wrap:wrap;max-width:100%;padding:6px 11px;background:#fff;border:1px solid '+t.border+';border-radius:999px;font-size:12px;line-height:1.15;box-shadow:0 1px 2px rgba(11,24,59,.04)">'+
         '<span style="font-weight:600;color:#0b183b">'+esc(c.name)+'</span>'+
-        '<span style="font-weight:800;color:'+t.accent+'">'+(c.fit_score||0)+'</span>'+
+        '<span style="font-weight:800;color:'+t.accent+'">'+c.fit_score+'</span>'+opsFunnelBadge(progress.rows[fn.companies.indexOf(c)])+
       '</span>';
     }).join('') : '<span style="font-size:12px;color:#b0bac8;padding:2px 4px">该级暂无企业</span>';
     return '<div style="width:'+t.w+'%;margin:0 auto 12px;border:1px solid '+t.border+';border-radius:16px;overflow:hidden;background:'+t.soft+';box-shadow:0 3px 14px rgba(11,24,59,.06);transition:width .2s">'+
@@ -494,13 +501,13 @@ function showFunnelPyramid(k){
           '<button onclick="closeFunnelPyramid()" style="flex:0 0 auto;width:32px;height:32px;border:none;background:#f2f4f8;border-radius:9px;font-size:15px;color:#64748b;cursor:pointer;line-height:1">✕</button>'+
         '</div>'+
         '<div style="display:flex;align-items:center;gap:8px;margin-top:11px;flex-wrap:wrap">'+
-          '<span style="font-size:12px;color:#8492a6">共 '+fn.companies.length+' 家 · 按综合评分自动分级</span>'+
+          '<span style="font-size:12px;color:#8492a6">共 '+fn.companies.length+' 家 · 按业务适配分级，不代表投资意向</span>'+
           '<span style="font-size:11px;font-weight:700;color:#c2740a;background:#fffbeb;border:1px solid #fbe6c0;border-radius:999px;padding:2px 9px">S '+S.length+'</span>'+
           '<span style="font-size:11px;font-weight:700;color:#2f54d6;background:#f0f5ff;border:1px solid #d3ddfb;border-radius:999px;padding:2px 9px">A '+A.length+'</span>'+
           '<span style="font-size:11px;font-weight:700;color:#5c6b7a;background:#f4f6f9;border:1px solid #e3e8ef;border-radius:999px;padding:2px 9px">B '+B.length+'</span>'+
         '</div>'+
       '</div>'+
-      '<div style="padding:22px 24px;overflow:auto;background:linear-gradient(180deg,#fcfdff,#f7f9fc)">'+body+'</div>'+
+      '<div style="padding:22px 24px;overflow:auto;background:linear-gradient(180deg,#fcfdff,#f7f9fc)">'+summary+body+'</div>'+
     '</div>'+
   '</div>';
   if(!document.getElementById('fadeUpStyle')){var st=document.createElement('style');st.id='fadeUpStyle';st.textContent='@keyframes fadeUp{from{opacity:0;transform:translateY(20px)}to{opacity:1;transform:translateY(0)}}@keyframes fspin{to{transform:rotate(360deg)}}.funnelSpin{animation:fspin .8s linear infinite}';document.head.appendChild(st);}

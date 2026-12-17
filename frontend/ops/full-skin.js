@@ -170,7 +170,7 @@
     Array.from(grid.children).forEach(function (card) {
       card.classList.add('hxz-enterprise-card'); card.removeAttribute('style');
       var actions = card.lastElementChild; if (!actions) return; actions.className = 'hxz-enterprise-actions'; actions.removeAttribute('style');
-      var primary = actions.querySelector('[onclick^="opsEntManualPushModal"]');
+      var primary = actions.querySelector('[onclick^="opsEntManualPushModal"]') || actions.querySelector('[onclick^="opsEnterpriseClaim"]');
       if (primary) { primary.className = 'ops-ui-button is-primary'; primary.removeAttribute('style'); actions.prepend(primary); }
       Array.from(actions.querySelectorAll('button')).forEach(function (b) {
         if (b === primary) return;

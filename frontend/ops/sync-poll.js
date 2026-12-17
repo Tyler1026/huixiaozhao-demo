@@ -13,7 +13,8 @@ function opsSyncActive(){
   });
 }
 function opsSyncBusy(){
-  return (typeof opsEntImportFiles!=='undefined'&&opsEntImportFiles.pending)||
+  return (typeof opsEnterpriseWrite==='function'&&opsEnterpriseWrite.pending)||
+    (typeof opsEntImportFiles!=='undefined'&&opsEntImportFiles.pending)||
     (typeof opsEntDelete!=='undefined'&&opsEntDelete.pending)||
     (typeof WORKSPACE_SYNC!=='undefined'&&WORKSPACE_SYNC.pending)||window._serverSyncLock;
 }

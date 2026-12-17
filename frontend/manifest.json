@@ -1,6 +1,6 @@
 {
   "index.html": {
-    "sha256": "64f45c1a1a086fef400b77f3d9155d0f97fdbca653df7177da3beb1ed3bd3014",
+    "sha256": "b6e8097a64e8f4db596b67e5501bae55eefc5bf41dcfbc8e5e16113f20e7b7d9",
     "parts": [
       "frontend/index/markup-01.html",
       "frontend/index/style-01.css",
@@ -67,7 +67,7 @@
     ]
   },
   "ops.html": {
-    "sha256": "ebf1d27759fd91c7ceba1f612a259a03c8909449bebf985a312291017c3c1b8e",
+    "sha256": "5c52e787e056bd8b051a2dc66623091d1e1353528a4260499470427008edbd6d",
     "parts": [
       "frontend/ops/markup-01.html",
       "frontend/ops/style-01.css",
@@ -76,6 +76,7 @@
       "frontend/ops/brand.css",
       "frontend/ops/full-skin.css",
       "frontend/ops/city-profile.css",
+      "frontend/ops/enterprise-flow.css",
       "frontend/shared/material-save.css",
       "frontend/ops/markup-02.html",
       "frontend/ops/script-01.js",
@@ -116,7 +117,9 @@
       "frontend/ops/script-03-sections/17.js",
       "frontend/ops/sync-poll.js",
       "frontend/ops/city-profile-v2.js",
+      "frontend/ops/funnel-progress.js",
       "frontend/ops/docking-receiving.js",
+      "frontend/ops/enterprise-flow.js",
       "frontend/ops/script-03-sections/18.js",
       "frontend/ops/full-skin.js",
       "frontend/ops/markup-05.html"

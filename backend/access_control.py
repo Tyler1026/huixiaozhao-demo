@@ -304,6 +304,8 @@ def scoped_sync_view(state, principal):
         _deny('invalid_storage', '数据暂不可用')
     if _scope(principal) == 'admin':
         result = _redact(state)
+        from .enterprise_links import refresh_enterprise_links
+        refresh_enterprise_links(result)
         for field in ('USER_PROFILES', 'CITY_ACCOUNTS'):
             table = state.get(field)
             if isinstance(table, dict):
@@ -538,6 +540,8 @@ def guard_sync(raw_bytes, state, principal):
     preserve_industry_demands(incoming, state)
     from .docking_actions import preserve_docking_actions
     preserve_docking_actions(incoming, state, principal)
+    from .enterprise_links import guard_clue_links, prepare_enterprise_edits
+    guard_clue_links(incoming, state, principal)
     # Graphs are generated and saved by the server. Old full snapshots may
     # echo them, so ignore every client value instead of rejecting the sync.
     # Strip before scanning references/secrets: discarded graph content must
@@ -554,6 +558,7 @@ def guard_sync(raw_bytes, state, principal):
     protect_city_sync(incoming, state)
     _scan_payload(incoming)
     if scope == 'admin':
+        prepare_enterprise_edits(incoming, state, principal.get('user', ''))
         for key, value in _map(incoming.get('PROJECTS', {})).items():
             old = _projects(state).get(key)
             if isinstance(old, dict) and isinstance(value, dict) and 'workspaceId' in old and value.get('workspaceId', old['workspaceId']) != old['workspaceId']:
