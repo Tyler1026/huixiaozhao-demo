@@ -6,7 +6,7 @@ from typing import Callable
 from .sync_merge import _apply_kb_item_tombs, _clue_tombstoned, _merge_invite_codes, _merge_kb_item_tombs, _merge_map, _merge_report_history
 from .city_workspaces import protect_city_sync
 from .enterprise_sync import apply_ops_enterprise_tombs, merge_ops_enterprise_tombs
-from .project_deletion import apply_project_tombs
+from .project_deletion import apply_project_tombs, remember_direct_withdrawals
 
 
 def _chat_selection(old, incoming, sessions):
@@ -100,6 +100,7 @@ def handle_sync(self, raw, deps):
         # 合并：空列表/空字典不覆盖已有非空数据
         # ── 删除墓碑：政府端删除的项目 key 永久移除。_merge_map 只增不减，
         #    没有墓碑时"删除"永远会被合并复活（删了又回来）。──
+        remember_direct_withdrawals(existing, incoming)
         _tomb = set(existing.get('DELETED_PROJECTS') or []) | set(incoming.get('DELETED_PROJECTS') or [])
         # 企业线索墓碑 'projKey::clueId'：_merge_clues 会保留服务端独有线索，
         # 没有墓碑时政府端删掉的企业会被管理端旧快照合并复活。

@@ -77,6 +77,7 @@ async function dockingSendAction(context,body){
   // Merge only the operation's immutable receipt into the current project.
   if(body.action==='request_verification'){
     var currentClue=(PROJECTS[context.key].clues||[]).find(function(item){return item&&item.id===context.clueId;});
+    if(body.expectedSubject&&(!currentClue||!dockingSameSubject(currentClue,body.expectedSubject)||!dockingSameSubject(clue,body.expectedSubject)))throw dockingActionError('核验申请已保存，但企业资料有变化，请刷新核对。',true);
     if(currentClue){var savedRequest=currentClue.verificationRequest,returnedRequest=clue.verificationRequest;if(!savedRequest||savedRequest.contract!=='docking-action-v1'||(savedRequest.id===returnedRequest.id&&Number(returnedRequest.version||0)>Number(savedRequest.version||0)))currentClue.verificationRequest=JSON.parse(JSON.stringify(returnedRequest));}
   }
   if(typeof DOCK_LOGS==='undefined'||!DOCK_LOGS)DOCK_LOGS={};
@@ -154,12 +155,15 @@ async function requestDockingVerification(key,clueId){
   var context=dockingActionContext(key,clueId);if(!context)return false;
   var clue=(PROJECTS[key].clues||[]).find(function(item){return item&&item.id===clueId;});
   if(!dockingClueState(key,clue).canRequest){toast('这条线索已申请核验，尚未形成核验结论');return false;}
-  var mapKey=JSON.stringify([context.epoch,key,clueId]),request=DOCKING_VERIFY_REQUESTS[mapKey];
+  var subject=dockingIsManualClue(clue)?dockingClueSubject(clue):null;
+  var mapKey=JSON.stringify([context.epoch,key,clueId,subject]),request=DOCKING_VERIFY_REQUESTS[mapKey];
   if(request&&request.pending)return false;
   if(!request||request.identity!==context.identity)request=DOCKING_VERIFY_REQUESTS[mapKey]={requestId:dockingActionRequestId(),identity:context.identity,pending:false};
   request.pending=true;
   try{
-    var result=await dockingSendAction(context,{projectKey:key,action:'request_verification',requestId:request.requestId,clueId:clueId});if(!result)return false;
+    var body={projectKey:key,action:'request_verification',requestId:request.requestId,clueId:clueId};
+    if(subject)body.expectedSubject=subject;
+    var result=await dockingSendAction(context,body);if(!result)return false;
     delete DOCKING_VERIFY_REQUESTS[mapKey];if(typeof render==='function')render();toast(result.created?'核验申请已保存，等待资源团队处理':'核验申请已保存，没有重复创建');return true;
   }catch(error){if(context.epoch===dockingActionEpoch())toast(error.message||'申请未保存，请重试。');return false;}
   finally{request.pending=false;}
@@ -192,6 +196,24 @@ function showDockingContactCard(key,clueId){
   openModal('已存联系资料 · '+dockingActionText(clue.name||'名称未记录'),dockingContactMaterialHtml(clue),'<button class="secondary-button" onclick="closeModal()">关闭</button><button class="primary-button" onclick="closeModal();'+dockingActionCall('openDockingLog',[key,clueId])+'">记录实际跟进</button>');return true;
 }
 function dockingIsManualClue(clue){return !!clue&&(clue.source==='manual_entry'||clue.source==='manual'||clue.source==='招商干部录入'||clue.status==='manual_entry');}
+function dockingClueSubject(clue){
+  return {name:String(clue.name||'').trim(),kind:String(clue.kind||'').trim(),region:String(clue.region||'').trim()};
+}
+function dockingSameSubject(left,right){
+  return JSON.stringify(dockingClueSubject(left))===JSON.stringify(dockingClueSubject(right));
+}
+function dockingClueFields(){
+  var fields={};
+  for(var name of ['name','kind','region','reason','sourceURL']){
+    var input=document.getElementById('dockingClue-'+name);
+    fields[name]=input&&typeof input.value==='string'?input.value.trim():'';
+  }
+  return fields;
+}
+function dockingClueSaveLabel(){
+  var draft=DOCKING_CLUE_DRAFT,button=document.getElementById('dockingClueSave');
+  if(button&&draft&&!draft.pending)button.textContent=draft.reviewedSubject&&!dockingSameSubject(draft.reviewedSubject,dockingClueFields())?'另存为待核验线索':'保存企业资料';
+}
 function openDockingClueEditor(key,clueId){
   var context=dockingActionContext(key,clueId);if(!context)return false;
   if(DOCKING_CLUE_DRAFT&&DOCKING_CLUE_DRAFT.pending&&DOCKING_CLUE_DRAFT.context.epoch===context.epoch){toast('正在保存企业资料，请稍候');return false;}
@@ -200,10 +222,12 @@ function openDockingClueEditor(key,clueId){
     DOCKING_CLUE_DRAFT=null;
     openModal('企业资料 · 只读','<div class="docking-log-form"><div class="docking-log-context"><strong>'+dockingActionText(clue.name||'名称未记录')+'</strong><p>'+dockingActionText([clue.kind,clue.region].filter(Boolean).join(' · '))+'</p></div><p>'+dockingActionText(clue.reason||'尚未保存匹配理由')+'</p><p class="docking-form-help">这条企业资料来自已保存的来源记录。补充核验情况请使用“记录跟进”，保留原始资料及其依据。</p></div>','<button class="secondary-button" onclick="closeModal()">关闭</button><button class="primary-button" onclick="closeModal();'+dockingActionCall('openDockingLog',[key,clueId])+'">记录跟进</button>');return true;
   }
-  DOCKING_CLUE_DRAFT={context:context,id:clue?clue.id:'clue_manual_'+dockingActionRequestId(),pending:false,original:clue?JSON.stringify(clue):null};
+  var reviewed=clue&&clue.verificationRequest&&clue.verificationRequest.contract==='docking-action-v1';
+  DOCKING_CLUE_DRAFT={context:context,id:clue?clue.id:'clue_manual_'+dockingActionRequestId(),pending:false,original:clue?JSON.stringify(clue):null,reviewedSubject:reviewed?dockingClueSubject(clue):null};
   var title=typeof industryDemandProjectTitle==='function'?industryDemandProjectTitle(project):project.demandTitle||project.topic||'';
   var fields=[['name','企业名称',200],['kind','主营业务',200],['region','所在区域',200],['sourceURL','来源链接（选填）',2048]];
-  var body='<div class="docking-log-form"><div class="docking-log-context"><span>招商需求</span><strong>'+dockingActionText(title)+'</strong></div>'+fields.map(function(field){return '<label for="dockingClue-'+field[0]+'">'+field[1]+'</label><input id="dockingClue-'+field[0]+'" maxlength="'+field[2]+'" value="'+dockingActionText(clue&&clue[field[0]]||'')+'">';}).join('')+'<label for="dockingClue-reason">与本条需求的关系</label><textarea id="dockingClue-reason" maxlength="4000" rows="4" placeholder="填写已了解到的主营产品、与具体需求的关系和待核问题">'+dockingActionText(clue&&clue.reason||'')+'</textarea><p class="docking-form-help">手工录入的资料会标为待核验；来源链接不代表原文内容或企业能力已经核实。</p><p id="dockingClueError" class="docking-form-error" role="alert"></p></div>';
+  var notice=reviewed?'<p class="docking-form-help">这条线索已有核验记录。修改企业名称、主营业务或所在区域会另存为待核验线索，原线索及核验记录保留。请核对说明与来源链接是否适用。</p>':'';
+  var body='<div class="docking-log-form" oninput="dockingClueSaveLabel()"><div class="docking-log-context"><span>招商需求</span><strong>'+dockingActionText(title)+'</strong></div>'+notice+fields.map(function(field){return '<label for="dockingClue-'+field[0]+'">'+field[1]+'</label><input id="dockingClue-'+field[0]+'" maxlength="'+field[2]+'" value="'+dockingActionText(clue&&clue[field[0]]||'')+'">';}).join('')+'<label for="dockingClue-reason">与本条需求的关系</label><textarea id="dockingClue-reason" maxlength="4000" rows="4" placeholder="填写已了解到的主营产品、与具体需求的关系和待核问题">'+dockingActionText(clue&&clue.reason||'')+'</textarea><p class="docking-form-help">手工录入的资料会标为待核验；来源链接不代表原文内容或企业能力已经核实。</p><p id="dockingClueError" class="docking-form-error" role="alert"></p></div>';
   openModal(clue?'编辑手工企业资料':'录入企业资料',body,'<button class="secondary-button" onclick="closeModal()">取消</button><button id="dockingClueSave" class="primary-button" onclick="saveDockingClue()">保存企业资料</button>');return true;
 }
 async function saveDockingClue(){
@@ -211,13 +235,24 @@ async function saveDockingClue(){
   var error=document.getElementById('dockingClueError'),button=document.getElementById('dockingClueSave');
   function fail(message){if(error)error.textContent=message;else toast(message);}
   if(!dockingActionContextCurrent(draft.context)){fail('当前会话、需求或企业已变化，请重新打开后操作。');return false;}
-  var fields={};for(var name of ['name','kind','region','reason','sourceURL']){var input=document.getElementById('dockingClue-'+name);fields[name]=input&&typeof input.value==='string'?input.value.trim():'';}
+  var fields=dockingClueFields();
   if(!fields.name||fields.name.length>200||fields.kind.length>200||fields.region.length>200||fields.reason.length>4000||fields.sourceURL.length>2048){fail('请填写企业名称，并将其他字段控制在表单长度范围内。');return false;}
   if(fields.sourceURL){try{var url=new URL(fields.sourceURL);if(['http:','https:'].indexOf(url.protocol)<0||url.username||url.password)throw new Error();fields.sourceURL=url.href;}catch(_){fail('来源链接应为有效的 http 或 https 地址。');return false;}}
   var project=JSON.parse(JSON.stringify(PROJECTS[draft.context.key])),clues=Array.isArray(project.clues)?project.clues:[],existing=clues.find(function(clue){return clue&&clue.id===draft.id;});
   if(draft.original&&(!existing||!dockingIsManualClue(existing)||JSON.stringify(existing)!==draft.original)){fail('这条企业资料已更新，请重新打开后编辑。');return false;}
+  var separate=draft.reviewedSubject&&!dockingSameSubject(draft.reviewedSubject,fields);
+  var saveId=draft.id;
+  if(separate){
+    // Keep the old row and its receipts. Retrying a lost response must reuse
+    // the new row id, without copying the previous company's evidence or contacts.
+    if(!draft.separate||!dockingSameSubject(draft.separate.subject,fields)){
+      draft.separate={id:'clue_manual_'+dockingActionRequestId(),subject:dockingClueSubject(fields)};
+    }
+    saveId=draft.separate.id;
+    existing=null;
+  }
   var targetBefore=existing?JSON.stringify(existing):null;
-  var next=Object.assign(existing||{id:draft.id,source:'manual_entry',status:'manual_entry',tone:'slate',investment_intent:'unknown',evidence:[],questions:[]},fields);
+  var next=Object.assign(existing||{id:saveId,source:'manual_entry',status:'manual_entry',tone:'slate',investment_intent:'unknown',evidence:[],questions:[]},fields);
   if(!existing)clues.push(next);project.clues=clues;
   var payload={PROJECTS:{}};payload.PROJECTS[draft.context.key]=project;if(typeof RESET_GEN!=='undefined')payload.RESET_GEN=RESET_GEN;
   draft.pending=true;if(button){button.disabled=true;button.textContent='正在保存…';}if(error)error.textContent='';
@@ -232,17 +267,17 @@ async function saveDockingClue(){
     if(!dockingActionContextCurrent(draft.context)){
       if(draft.context.epoch===dockingActionEpoch())fail('企业资料已保存，但当前线索或需求已更新，请刷新核对。');return false;
     }
-    var state=raw&&raw.huixiaozhao_kb_v1&&raw.huixiaozhao_kb_v1.PROJECTS?raw.huixiaozhao_kb_v1:raw,saved=state&&state.PROJECTS&&state.PROJECTS[draft.context.key],rows=saved&&Array.isArray(saved.clues)?saved.clues.filter(function(clue){return clue&&clue.id===draft.id;}):[];
+    var state=raw&&raw.huixiaozhao_kb_v1&&raw.huixiaozhao_kb_v1.PROJECTS?raw.huixiaozhao_kb_v1:raw,saved=state&&state.PROJECTS&&state.PROJECTS[draft.context.key],rows=saved&&Array.isArray(saved.clues)?saved.clues.filter(function(clue){return clue&&clue.id===saveId;}):[];
     if(!saved||dockingProjectIdentity(saved)!==draft.context.identity||rows.length!==1||Object.keys(fields).some(function(field){return (rows[0][field]||'')!==fields[field];}))throw new Error('尚未核对到完整的企业资料，请重试；不会重复添加这家企业。');
-    var currentProject=PROJECTS[draft.context.key],currentClues=Array.isArray(currentProject.clues)?currentProject.clues:[],currentTarget=currentClues.find(function(clue){return clue&&clue.id===draft.id;});
+    var currentProject=PROJECTS[draft.context.key],currentClues=Array.isArray(currentProject.clues)?currentProject.clues:[],currentTarget=currentClues.find(function(clue){return clue&&clue.id===saveId;});
     if((currentTarget?JSON.stringify(currentTarget):null)!==targetBefore||(typeof isClueDeleted==='function'&&isClueDeleted(draft.context.key,rows[0]))){fail('企业资料已保存，但这条线索已有新的编辑或删除，请刷新核对。');return false;}
     if(currentTarget)Object.keys(fields).forEach(function(field){currentTarget[field]=rows[0][field];});
     else {currentClues.push(JSON.parse(JSON.stringify(rows[0])));currentProject.clues=currentClues;}
     try{if(typeof persist==='function')persist();}catch(_){}
     if(DOCKING_CLUE_DRAFT===draft){DOCKING_CLUE_DRAFT=null;closeModal();}
-    if(typeof render==='function')render();toast('企业资料已保存，后续仍需核验');return true;
+    if(typeof render==='function')render();toast(separate?'已另存为新线索，可单独申请核验。原线索及核验记录已保留。':'企业资料已保存，后续仍需核验');return true;
   }catch(exception){if(DOCKING_CLUE_DRAFT===draft&&draft.context.epoch===dockingActionEpoch())fail(exception.message||'保存未完成，请重试。');return false;}
-  finally{draft.pending=false;if(button&&button.isConnected!==false){button.disabled=false;button.textContent='保存企业资料';}}
+  finally{draft.pending=false;if(button&&button.isConnected!==false){button.disabled=false;if(DOCKING_CLUE_DRAFT===draft)dockingClueSaveLabel();}}
 }
 
 /* Workflow acknowledgements merge only the server-owned state they changed. */

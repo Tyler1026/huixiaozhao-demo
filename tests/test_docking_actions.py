@@ -650,6 +650,63 @@ class DockingReceivingTests(unittest.TestCase):
                 workflow(key, **record), data, ADMIN))
             self.assertEqual(data, before)
 
+    def test_verification_subject_cannot_change_during_or_after_review(self):
+        for status in ('requested', 'processing', 'needs_info', 'completed'):
+            data, (key, _) = fixture()
+            clue = data['PROJECTS'][key]['clues'][0]
+            clue.update(source='manual_entry', kind='薄膜', region='湖州')
+            stale = copy.deepcopy(clue)
+            apply_docking_action(action(key), data, PRINCIPAL)
+            if status != 'requested':
+                record = dict(status=status, note='回复')
+                if status == 'completed':
+                    record.update(outcome='further_contact', evidence='企业产品资料')
+                body = workflow(key, 'review_verification', 'review-1', **record)
+                body['clueId'] = clue['id']
+                apply_docking_action(body, data, ADMIN)
+            before = copy.deepcopy(data)
+            for field in ('name', 'kind', 'region'):
+                for owner in (PRINCIPAL, ADMIN):
+                    for source in (stale, clue):
+                        with self.subTest(field=field, status=status, owner=owner['scope']):
+                            changed = dict(source, **{field: '不同的主体或业务'})
+                            raw = json.dumps({'PROJECTS': {key: {'clues': [changed]}}}).encode()
+                            self.assert_code('verification_subject_changed', lambda: guard_sync(raw, data, owner))
+                            self.assertEqual(data, before)
+
+    def test_same_name_and_changed_business_or_region_can_be_independently_reviewed(self):
+        for field in ('kind', 'region'):
+            data, (key, _) = fixture()
+            old = data['PROJECTS'][key]['clues'][0]
+            old.update(source='manual_entry', kind='薄膜', region='湖州')
+            apply_docking_action(action(key), data, PRINCIPAL)
+            saved = copy.deepcopy(old['verificationRequest'])
+            other = dict(id='separate', source='manual_entry', name=old['name'], kind=old['kind'], region=old['region'])
+            other[field] = '另一种产品或区域'
+            patch = dict(id=old['id'], reason='补充说明')
+            incoming = {'PROJECTS': {key: {'clues': [patch, other]}}}
+            guarded = json.loads(guard_sync(json.dumps(incoming).encode(), data, PRINCIPAL))
+            data['PROJECTS'] = _merge_map(data['PROJECTS'], guarded['PROJECTS'])
+            first, second = data['PROJECTS'][key]['clues']
+            self.assertEqual(first['reason'], '补充说明')
+            self.assertNotIn('verificationRequest', second)
+            verification = action(key, 'new-request', clueId=second['id'],
+                                  expectedSubject={k: second[k] for k in ('name', 'kind', 'region')})
+            apply_docking_action(verification, data, PRINCIPAL)
+            self.assertEqual(first['verificationRequest'], saved)
+            self.assertNotEqual(second['verificationRequest']['id'], saved['id'])
+
+    def test_stale_manual_request_rejected_after_another_member_changes_identity(self):
+        data, (key, _) = fixture()
+        clue = data['PROJECTS'][key]['clues'][0]
+        clue.update(source='manual_entry', kind='薄膜', region='湖州')
+        expected = {k: clue[k] for k in ('name', 'kind', 'region')}
+        clue['name'] = '另一家企业'
+        before = copy.deepcopy(data)
+        self.assert_code('verification_subject_changed', lambda: apply_docking_action(
+            action(key, expectedSubject=expected), data, PRINCIPAL))
+        self.assertEqual(data, before)
+
 
 if __name__ == '__main__':
     unittest.main()

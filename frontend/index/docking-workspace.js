@@ -25,8 +25,8 @@ function dockingDate(value,short){var n=Number(value);if(!n||!isFinite(n))return
 function dockingBadge(label,tone){return '<span class="docking-badge" data-tone="'+dockingText(tone||'neutral')+'">'+dockingText(label)+'</span>';}
 function dockingDemandStatus(key){return dockingIntakeStatus(PROJECTS[key]);}
 
-function dockingFilteredKeys(keys){
-  var ui=dockingViewState(),query=ui.search.trim().toLocaleLowerCase();
+function dockingFilteredKeys(keys,criteria){
+  var ui=criteria||dockingViewState(),query=ui.search.trim().toLocaleLowerCase();
   return keys.filter(function(key){
     var p=PROJECTS[key],summary=dockingSummary(key),spec=p.demandSpec||{};
     if(ui.filter==='receiving'&&dockingIntake(PROJECTS[key]).status!=='submitted')return false;
@@ -36,6 +36,21 @@ function dockingFilteredKeys(keys){
     var words=[industryDemandProjectTitle(p),p.sourceAnalysisTopic||p.topic,spec.description,spec.conditions].concat(summary.clues.map(function(c){return c.name;})).join(' ').toLocaleLowerCase();
     return !query||words.indexOf(query)>=0;
   });
+}
+// A notification or report link names one demand. Resolve it before changing
+// the view, so a stale link cannot fall back to the first visible sibling.
+function dockingFocusDemand(key){
+  var project=PROJECTS[key],deleted=typeof DELETED_PROJECTS==='undefined'?[]:DELETED_PROJECTS;
+  if(!project||project.archived||project.deleted||project.cancelled||
+      (project.submissionState&&project.submissionState!=='submitted')||
+      (Array.isArray(deleted)&&deleted.indexOf(key)>=0)||dockingDemandKeys().indexOf(key)<0){
+    toast('该需求当前不可用，请刷新后重试。');return false;
+  }
+  var ui=dockingViewState();
+  if(ui.search&&!dockingFilteredKeys([key],{search:ui.search,filter:'all'}).length)ui.search='';
+  if(ui.filter!=='all'&&!dockingFilteredKeys([key],{search:'',filter:ui.filter}).length)ui.filter='all';
+  ui.selected=key;
+  return true;
 }
 function dockingSelectedKey(keys){
   var ui=dockingViewState(),selected=ui.selected||window.__projOpen;
@@ -125,6 +140,9 @@ function dockingCaptureView(){
   if(view!=='home'&&view!=='docking')return null;
   var root=document.getElementById('dockingWorkspace');if(!root)return null;
   var input=document.getElementById('dockingDemandSearch'),detail=document.getElementById('dockingDetailHost'),list=document.getElementById('dockingListResults');
+  // A targeted navigation may already have changed the selection while the
+  // previous demand's DOM is still mounted. Do not transfer its open panels.
+  if(detail&&detail.getAttribute&&detail.getAttribute('data-demand-key')&&detail.getAttribute('data-demand-key')!==dockingViewState().selected)return null;
   return {epoch:dockingViewState().epoch,selected:dockingViewState().selected,detail:detail&&detail.scrollTop||0,list:list&&list.scrollTop||0,searchFocused:document.activeElement===input,start:input&&input.selectionStart,end:input&&input.selectionEnd,open:Array.prototype.map.call(root.querySelectorAll('details'),function(d){return d.open;})};
 }
 function dockingRestoreView(snapshot){
