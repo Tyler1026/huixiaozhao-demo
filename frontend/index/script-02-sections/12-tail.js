@@ -374,11 +374,12 @@ function doDeleteClue(projKey, clueId){
 
 function confirmDeleteProject(k){
   var x=PROJECTS[k]; if(!x) return;
-  var safeTopic=(industryDemandProjectTitle(x)||'该需求').replace(/'/g,'’');
+  if(isMainProject(k)){toast('城市主项目不可撤回');return;}
+  var impact=x.demandOrigin==='direct'?'本条需求、候选企业线索和对接进度将删除。':'本条需求、提交时的报告快照、候选企业线索和对接进度将删除。';
   var body='<div class="confirm-summary" style="border-color:#fecaca;background:#fef2f2">'+
       '<i class="i" style="color:#dc2626">⚠️</i>'+
       '<div><strong>确认取消「'+escapeChainText(industryDemandProjectTitle(x))+'」的招商申请？</strong>'+
-      '<p>该方向的研判报告、候选企业线索、对接进度将一并删除，此操作不可撤销。</p></div>'+
+      '<p>'+impact+'原研判报告和其他需求会保留。此操作不可撤销。</p></div>'+
     '</div>';
   var foot='<button class="secondary-button" onclick="closeModal()">再想想</button>'+
     '<button class="primary-button" style="background:#dc2626;border-color:#dc2626" '+
@@ -391,7 +392,12 @@ function isMainProject(k){
   if(k==='sz') return true;
   var x=PROJECTS[k]; if(!x) return false;
   // 城市锚点：id 等于城市名(如 '上海'/'武汉')
-  if(x.id===x.city) return true;
+  if(x.workspaceId===k||x.id===x.city) return true;
+  // 已提交的独立需求可以沿用城市的默认主题，先核对所属工作区再使用旧版名称规则。
+  var parent=x.workspaceId&&PROJECTS[x.workspaceId];
+  if(x.isDemand===true&&x.id===k&&x.demandContract==='industry-demand-v1'&&
+     x.submissionState==='submitted'&&x.parentProjectKey===x.workspaceId&&
+     parent&&parent.isDemand!==true&&parent.city===x.city) return false;
   // 城市锚点主题：「XX主导产业补链招引」——承载城市智库 kb，不可删除
   if(/主导产业补链招引/.test(x.topic||'')) return true;
   // 兜底：某城市只剩一个项目时，它就是该城市锚点，禁止删空

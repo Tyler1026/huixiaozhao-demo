@@ -64,6 +64,9 @@ class SyncRouteTests(unittest.TestCase):
                 return self.generic_visit(node)
             def visit_Expr(self, node):
                 if ast.dump(node) == ast.dump(ast.parse(
+                        'remember_direct_withdrawals(existing, incoming)').body[0]):
+                    return None  # Dedicated file and database tests cover withdrawn request IDs.
+                if ast.dump(node) == ast.dump(ast.parse(
                         'apply_project_tombs(existing, _tomb)').body[0]):
                     return None  # Project cleanup has dedicated stale-echo and isolation tests.
                 if ast.dump(node) == ast.dump(ast.parse(

@@ -62,7 +62,7 @@ function industryDemandExisting(key,topic,item){
 }
 function industryDemandButtonHtml(project,item){
   var key=cur,topic=project.topic,existing=industryDemandExisting(key,topic,item);
-  return '<button class="industry-priority-submit" type="button" data-demand-source="'+escapeChainText(key)+'" data-demand-topic="'+escapeChainText(topic)+'" data-demand-priority="'+escapeChainText(industryDemandPriorityKey(item))+'" onclick="openIndustryDemandComposer(this)">'+(existing?'查看这条需求':'形成招商需求')+'</button>';
+  return '<button class="industry-priority-submit" type="button" data-demand-source="'+escapeChainText(key)+'" data-demand-topic="'+escapeChainText(topic)+'" data-demand-priority="'+escapeChainText(industryDemandPriorityKey(item))+'"'+(existing?' data-existing-demand="'+escapeChainText(existing)+'"':'')+' onclick="openIndustryDemandComposer(this)">'+(existing?'查看这条需求':'形成招商需求')+'</button>';
 }
 function industryDemandSummaryHtml(project){
   var spec=project.demandSpec||{},priority=project.selectedPriority||{};
@@ -71,6 +71,7 @@ function industryDemandSummaryHtml(project){
 }
 function openIndustryDemandProject(key){
   if(!PROJECTS[key]||!PROJECTS[key].isDemand){toast('该需求当前不可用，请刷新后重试');return;}
+  if(typeof dockingFocusDemand==='function'&&!dockingFocusDemand(key))return;
   closeModal();INDUSTRY_DEMAND_DRAFT=null;cur=key;view='home';detailData=null;detailOpen=true;window.__projOpen=key;render();
 }
 function chooseIndustryDemand(){
@@ -87,7 +88,11 @@ function openIndustryDemandComposer(button){
   var key=button.getAttribute('data-demand-source'),topic=button.getAttribute('data-demand-topic'),priorityKey=button.getAttribute('data-demand-priority');
   var p=PROJECTS[key],items=p&&reportAnalyticalPriorities(REPORTSTATE[key],topic),item=items&&items.find(function(row){return industryDemandPriorityKey(row)===priorityKey;});
   if(!p||p.isDemand||cur!==key||p.topic!==topic||!demandReportSnapshot(key,topic)||!item){toast('建议或报告已更新，请重新选择');return;}
-  var existing=industryDemandExisting(key,topic,item);if(existing){openIndustryDemandProject(existing);return;}
+  var existing=industryDemandExisting(key,topic,item);
+  if(button.hasAttribute&&button.hasAttribute('data-existing-demand')&&button.getAttribute('data-existing-demand')!==existing){
+    toast('该建议关联的需求已更新，请刷新后重试。');return;
+  }
+  if(existing){openIndustryDemandProject(existing);return;}
   var identity=savedEvidenceIdentity(key,topic);if(!identity){toast('当前报告来源不完整，请刷新后重试');return;}
   var priority={};['focus','scope','comparison','reason','action','evidence_ids'].forEach(function(field){priority[field]=JSON.parse(JSON.stringify(item[field]));});
   INDUSTRY_DEMAND_DRAFT={key:key,topic:topic,sourceIdentity:identity,reportMetadataIdentity:JSON.stringify((REPORTSTATE[key].researchByTopic||{})[topic]),priority:priority,epoch:typeof _authEpoch==='number'?_authEpoch:0,pending:false};
@@ -182,6 +187,14 @@ async function submitDirectDemand(){
   try{
     var response=await fetch('/api/industry-demand',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),result;
     try{result=await response.json();}catch(_){throw dockingActionError('未收到保存结果，请按原内容重试。');}
+    if(response.status===409&&result&&result.error==='demand_withdrawn'){
+      if(DIRECT_DEMAND_DRAFT===draft&&draft.epoch===dockingActionEpoch()&&directDemandWorkspaceKey()===draft.key){
+        DIRECT_DEMAND_DRAFT=null;
+        draft.withdrawn=true;
+        fail('这条需求已撤回。请关闭窗口，如需再次提交，请新建需求。');
+      }
+      return false;
+    }
     if(!response.ok||!result||result.ok!==true)throw dockingActionError(result&&result.message||'需求尚未保存，请重试。',response.status>=400&&response.status<500&&response.status!==408);
     if(draft.epoch!==dockingActionEpoch()||directDemandWorkspaceKey()!==draft.key)return false;
     if(!result.projectKey||result.projectKey===draft.key||!result.project||result.project.id!==result.projectKey||result.project.isDemand!==true||result.project.submissionState!=='submitted'||result.project.demandContract!=='industry-demand-v1'||result.project.workspaceId!==draft.key||result.project.demandOrigin!=='direct'||result.project.directRequestId!==body.requestId||!result.demand||result.demand.demandContract!=='industry-demand-v1'||result.demand.demandOrigin!=='direct'||result.demand.directRequestId!==body.requestId||!result.demand.id||result.demand.projKey!==result.projectKey||Object.keys(demand).some(function(field){return !result.project.demandSpec||result.project.demandSpec[field]!==demand[field]||!result.demand.demandSpec||result.demand.demandSpec[field]!==demand[field];}))throw dockingActionError('保存回执与本条需求不一致，请刷新核对。');
@@ -196,5 +209,5 @@ async function submitDirectDemand(){
     if(DIRECT_DEMAND_DRAFT===draft){DIRECT_DEMAND_DRAFT=null;closeModal();window.__projOpen=result.projectKey;if(typeof dockingViewState==='function'){dockingViewState().selected=result.projectKey;dockingViewState().filter='all';dockingViewState().search='';}view='home';render();}
     toast('招商需求已提交，等待管理端受理');return true;
   }catch(exception){draft.uncertain=!exception.definitive;if(DIRECT_DEMAND_DRAFT===draft&&draft.epoch===dockingActionEpoch())fail(exception.message||'提交未完成，请重试。');return false;}
-  finally{draft.pending=false;if(button&&button.isConnected!==false){button.disabled=false;button.textContent='提交给管理端';}}
+  finally{draft.pending=false;if(button&&button.isConnected!==false){button.disabled=!!draft.withdrawn;button.textContent=draft.withdrawn?'需求已撤回':'提交给管理端';}}
 }

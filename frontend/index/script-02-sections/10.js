@@ -45,7 +45,8 @@ function openNotif(id){
 }
 function gotoProjFromNotif(pk){
   var state=reminderState();
-  if(!state||!PROJECTS[pk]||_authWorkspaceOf(pk)!==state.context.workspaceId)return;
+  if(!state||!PROJECTS[pk]||_authWorkspaceOf(pk)!==state.context.workspaceId){toast('该需求当前不可用，请刷新后重试。');return;}
+  if(typeof dockingFocusDemand==='function'&&!dockingFocusDemand(pk))return;
   cur=pk;view='home';detailData=null;window.__projOpen=pk;render();
 }
 function toggleSw(e){e.stopPropagation();var m=$('#swMenu');m.style.display=m.style.display==='none'?'block':'none'}

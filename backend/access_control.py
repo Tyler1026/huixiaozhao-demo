@@ -13,6 +13,7 @@ from collections.abc import Mapping
 
 from .auth import AuthError, _active, _memberships, safe_profile
 from .city_workspaces import get_city_workspace, protect_city_sync
+from .project_deletion import WITHDRAWN_DIRECT_REQUESTS
 from .sync_merge import _CHAIN_MAPS
 
 
@@ -53,7 +54,7 @@ def _name(value):
 
 def _secret(key):
     return (str(key).upper().startswith('AUTH_') or _name(key) in _SECRET_NAMES
-            or str(key) == 'REMINDER_ACCOUNTS')
+            or str(key) in ('REMINDER_ACCOUNTS', WITHDRAWN_DIRECT_REQUESTS))
 
 
 def _key(value):

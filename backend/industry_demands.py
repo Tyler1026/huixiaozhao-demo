@@ -18,6 +18,7 @@ from .access_control import authorize_project, scoped_sync_view
 from .auth import AuthError, require_session
 from .auth_routes import check_origin, error_response, respond
 from .chain_identity import chain_input_identity, chain_report_text, identity_json, identity_matches
+from .project_deletion import WITHDRAWN_DIRECT_REQUESTS, direct_request_digest
 
 
 CONTRACT = 'industry-demand-v1'
@@ -77,6 +78,11 @@ def _create_direct_demand(body, state, principal, project, key, now):
     request_id = body.get('requestId')
     if not isinstance(request_id, str) or not _REQUEST_ID.fullmatch(request_id):
         _fail('invalid_request_id', '提交标识不正确，请重新提交', 400)
+    withdrawn = state.get(WITHDRAWN_DIRECT_REQUESTS, {})
+    if not isinstance(withdrawn, dict):
+        _fail('storage_unavailable', '需求撤回记录暂不可用，请稍后重试', 503)
+    if direct_request_digest(key, request_id) in withdrawn:
+        _fail('demand_withdrawn', '该需求已撤回。如需重新提交，请重新发起需求。')
     supplied = body.get('demand')
     if not isinstance(supplied, dict) or set(supplied) - {
             'title', 'description', 'conditions', 'contactName', 'contactMethod'}:

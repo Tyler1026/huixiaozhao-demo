@@ -132,6 +132,11 @@ def _attachments(values):
     return result
 
 
+def _verification_subject(clue):
+    """A review concerns one enterprise, business and region, not just a row id."""
+    return {field: str(clue.get(field) or '').strip() for field in ('name', 'kind', 'region')}
+
+
 def _clue(project, key, clue_id, state):
     if not isinstance(clue_id, str) or not clue_id or len(clue_id) > 256:
         _fail('invalid_clue', '请选择有效的企业线索')
@@ -212,7 +217,9 @@ def apply_docking_action(body, state, principal, *, now=None):
     allowed_fields = {'projectKey', 'action', 'requestId'}
     if action in {'save_log', 'request_verification', 'review_verification'}:
         allowed_fields.add('clueId')
-    if action != 'request_verification':
+    if action == 'request_verification':
+        allowed_fields.add('expectedSubject')
+    else:
         allowed_fields.add('record')
     if action in {'review_demand', 'supplement_demand', 'review_verification', 'advance_stage'}:
         allowed_fields.add('expectedVersion')
@@ -256,6 +263,9 @@ def apply_docking_action(body, state, principal, *, now=None):
             _fail('invalid_record', '请填写对接记录或添加附件')
         event.update(type=record_type, note=note, files=files)
     elif action == 'request_verification':
+        # A second member may have edited the manual entry since it was displayed.
+        if 'expectedSubject' in body and body['expectedSubject'] != _verification_subject(clue):
+            _fail('verification_subject_changed', '企业、主营业务或区域已变化，请刷新后重新选择核验对象', 409)
         old_request = clue.get('verificationRequest')
         if isinstance(old_request, dict) and old_request.get('status') in {'requested', 'processing', 'needs_info'}:
             _fail('verification_already_requested', '这条线索已申请核验，请等待处理或补充对接记录', 409)
@@ -411,6 +421,11 @@ def preserve_docking_actions(incoming, state, principal=None):
                 request = clue.get('verificationRequest')
                 saved_request = saved.get('verificationRequest')
                 if isinstance(saved_request, dict) and saved_request.get('contract') == CONTRACT:
+                    # Do not transfer a pending or completed review to a renamed
+                    # enterprise. Partial snapshots may omit unchanged fields.
+                    if _verification_subject({**saved, **clue}) != _verification_subject(saved):
+                        _fail('verification_subject_changed',
+                              '原线索已有核验记录，请刷新后将变更的企业、业务或区域另存为新线索', 409)
                     clue['verificationRequest'] = copy.deepcopy(saved_request)
                 elif request is not None and request != saved_request:
                     _fail('server_owned_docking', '核验申请必须通过专用接口保存', 403)

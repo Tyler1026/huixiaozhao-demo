@@ -175,3 +175,23 @@ test('report title context stays escaped and never fills the substantive request
   assert.equal(e.dom.directDemandDescription.value,'');assert.equal(e.dom.directDemandConditions.value,'');
   assert.doesNotMatch(e.events.modals.at(-1)[1],/<img/);
 });
+
+test('a withdrawn request cannot be replayed from the lost-receipt form, but a fresh submission is allowed',async()=>{
+  const e=boot();e.open();const before=snapshot(e);
+  e.setTransport(()=>{throw new Error('lost after save');});
+  assert.equal(await e.c.submitDirectDemand(),false);
+  const original=e.events.posts[0].body;
+  e.setTransport(()=>({ok:false,status:409,json:async()=>({ok:false,error:'demand_withdrawn',message:'该需求已撤回，请重新发起需求。'})}));
+  assert.equal(await e.c.submitDirectDemand(),false);
+  assert.deepEqual(e.events.posts[1].body,original);
+  assert.equal(e.c.DIRECT_DEMAND_DRAFT,null);
+  assert.match(e.dom.directDemandError.textContent,/已撤回/);
+  assert.equal(e.dom.directDemandSubmit.disabled,true);
+  assert.equal(await e.c.submitDirectDemand(),false);
+  assert.equal(e.events.posts.length,2);
+  assert.equal(snapshot(e),before);
+  e.setTransport(null);e.open();
+  assert.equal(await e.c.submitDirectDemand(),true);
+  assert.notEqual(e.events.posts[2].body.requestId,original.requestId);
+  assert.equal(e.c.DEMANDS.length,1);
+});

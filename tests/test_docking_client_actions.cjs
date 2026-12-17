@@ -209,3 +209,89 @@ test('lost verification acknowledgement accepts same request already processed b
   assert.equal(e.c.PROJECTS.a.clues[0].verificationRequest.status,'completed');
   assert.equal(e.c.PROJECTS.a.clues[0].verificationRequest.reply,'需要更多资料');
 });
+
+function reviewedManualEntry(status='completed'){
+  const e=setup(),first=e.c.PROJECTS.a.clues[0];
+  Object.assign(first,{
+    source:'manual_entry',kind:'色谱填料',region:'湖州',contactName:'原企业联系人',
+    verificationRequest:{id:'old-review',contract:'docking-action-v1',status,version:1,
+      ...(status==='completed'?{outcome:'further_contact',evidence:'原企业依据'}:{})},
+    evidence:[{quote:'原企业产品材料'}]
+  });
+  manualForm(e,first.id);
+  for(const field of ['name','kind','region'])e.elements['dockingClue-'+field].value=first[field];
+  const requests=[];
+  let server;
+  e.c.fetch=async(url,options)=>{
+    assert.equal(url,'/api/sync');
+    if(options.method==='POST'){
+      server=JSON.parse(options.body);requests.push(server);
+      return {ok:true,json:async()=>({ok:true})};
+    }
+    if(e.failRead)throw Error('readback offline');
+    return {ok:true,json:async()=>server};
+  };
+  return {...e,first,requests,setReadFailure(value){e.failRead=value;}};
+}
+for(const status of ['requested','processing','needs_info','completed']){
+  for(const [field,value] of Object.entries({name:'新企业',kind:'光刻胶',region:'嘉兴'})){
+    test(status+' review stays on its original clue when changing '+field,async()=>{
+      const e=reviewedManualEntry(status),before=clone(e.first);
+      assert.match(e.events.modal.body,/另存为待核验线索/);
+      e.elements['dockingClue-'+field].value=value;
+      e.c.dockingClueSaveLabel();
+      assert.match(e.elements.dockingClueSave.textContent,/另存/);
+      assert.equal(await e.c.saveDockingClue(),true);
+      const [old,fresh]=e.c.PROJECTS.a.clues;
+      assert.deepEqual(clone(old),before);
+      assert.notEqual(fresh.id,old.id);
+      assert.equal(fresh[field],value);
+      assert.equal(fresh.verificationRequest,undefined);
+      assert.equal(fresh.contactName,undefined);
+      assert.equal(fresh.evidence.length,0);
+      assert.equal(e.c.dockingClueState('a',fresh).canRequest,true);
+      assert.match(e.events.toasts.at(-1),/另存.*核验.*保留/);
+    });
+  }
+}
+test('editing a description or reference alone retains the original verification and row',async()=>{
+  const e=reviewedManualEntry();
+  e.elements['dockingClue-name'].value='  '+e.first.name+'  ';
+  e.c.dockingClueSaveLabel();
+  assert.equal(e.elements.dockingClueSave.textContent,'保存企业资料');
+  assert.equal(await e.c.saveDockingClue(),true);
+  assert.equal(e.c.PROJECTS.a.clues.length,1);
+  assert.equal(e.first.verificationRequest.id,'old-review');
+  assert.equal(e.first.reason,e.elements['dockingClue-reason'].value);
+  assert.equal(e.first.sourceURL,'https://example.com/products');
+});
+test('uncertain save-as-new retry reuses one id and leaves the original intact',async()=>{
+  const e=reviewedManualEntry();
+  e.elements['dockingClue-kind'].value='硅片';
+  e.setReadFailure(true);
+  assert.equal(await e.c.saveDockingClue(),false);
+  assert.equal(e.c.PROJECTS.a.clues.length,1);
+  e.setReadFailure(false);
+  assert.equal(await e.c.saveDockingClue(),true);
+  assert.equal(e.requests.length,2);
+  assert.equal(e.requests[0].PROJECTS.a.clues[1].id,e.requests[1].PROJECTS.a.clues[1].id);
+  assert.equal(e.c.PROJECTS.a.clues.length,2);
+  assert.equal(e.first.kind,'色谱填料');
+});
+test('late request for a manual enterprise does not attach its receipt after a different subject is loaded',async()=>{
+  const e=setup(),g=gate(),clue=e.c.PROJECTS.a.clues[0];
+  Object.assign(clue,{source:'manual_entry',kind:'薄膜',region:'湖州'});
+  e.c.fetch=async(url,options)=>{
+    const sent=JSON.parse(options.body);
+    assert.deepEqual(sent.expectedSubject,{name:'企业甲',kind:'薄膜',region:'湖州'});
+    const reply=delayedActionResponse(e,sent);
+    await g.promise;
+    return {ok:true,json:async()=>reply};
+  };
+  const pending=e.c.requestDockingVerification('a',clue.id);
+  clue.name='企业乙';
+  g.resolve();
+  assert.equal(await pending,false);
+  assert.equal(clue.verificationRequest,undefined);
+  assert.match(e.events.toasts.at(-1),/刷新核对/);
+});

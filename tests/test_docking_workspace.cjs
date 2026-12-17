@@ -308,3 +308,104 @@ test('verification feedback and independently reviewed product match are not mis
   clue.verificationRequest={contract:'docking-action-v1',id:'r',status:'completed',version:1,outcome:'not_suitable',reply:'本次要求的精度范围不匹配',evidence:'核对了已保存产品规格',updatedAt:1770000300000,updatedBy:'管理员'};
   const html=c.dockingClueHtml('media',clue);assert.match(html,/本次需求不适配/);assert.match(html,/本次要求的精度范围不匹配/);assert.match(html,/核对了已保存产品规格/);assert.doesNotMatch(html,/历史状态待复核|onclick="requestVerify/);
 });
+
+function targetFixture() {
+  const fixture = boot(), {c, calls} = fixture;
+  vm.runInContext(declaration('frontend/index/script-02-sections/10.js', 'gotoProjFromNotif'), c);
+  c.reminderState = () => ({context: {workspaceId: 'minhang'}});
+  c._authWorkspaceOf = key => c.PROJECTS[key]?.workspaceId;
+  c.isMainProject = key => key === 'parent';
+  c.closeModal = () => {};
+  c.render = () => {calls.renders++; calls.html = c.dockingWorkspacePage();};
+  c.REPORTSTATE = {parent: {}};
+  c.demandReportSnapshot = () => ({});
+  const item = {scope: 'industry', focus: '色谱填料'};
+  c.reportAnalyticalPriorities = () => [item];
+  const html = c.industryDemandButtonHtml(c.PROJECTS.parent, item);
+  assert.match(html, /查看这条需求/);
+  const attrs = Object.fromEntries(Array.from(html.matchAll(/(data-[\w-]+)="([^"]*)"/g),
+    ([, name, value]) => [name, value.replaceAll('&quot;', '"')]));
+  const button = {getAttribute: name => attrs[name] ?? null, hasAttribute: name => name in attrs};
+  c.dockingSelect('filters');
+  return {...fixture, open(source) {
+    if (source === 'report') {
+      c.view = 'report';
+      c.openIndustryDemandComposer(button);
+    } else c.gotoProjFromNotif('media');
+  }};
+}
+
+for (const source of ['report', 'notification']) {
+  for (const [label, query, filter, keptQuery, keptFilter] of [
+    ['other demand selected', '', 'all', '', 'all'],
+    ['conflicting search', '滤膜', 'all', '', 'all'],
+    ['no search results', '无匹配', 'all', '', 'all'],
+    ['conflicting filter', '', 'followed', '', 'all'],
+    ['both conflict', '滤膜', 'followed', '', 'all'],
+    ['matching search and filter', '填料', 'verification', '填料', 'verification'],
+    ['only search matches', '填料', 'followed', '填料', 'all'],
+    ['only filter matches', '滤膜', 'verification', '', 'verification']
+  ]) test(source + ' opens the exact demand and its actions with ' + label, () => {
+    const {c, calls, open, businessState} = targetFixture(), before = businessState();
+    c.dockingSetSearch(query);
+    c.dockingSetFilter(filter);
+    open(source);
+    assert.equal(c.view, 'home');
+    assert.equal(c.cur, 'media');
+    assert.equal(c.window.__projOpen, 'media');
+    assert.equal(c.dockingViewState().selected, 'media');
+    assert.equal(c.dockingViewState().search, keptQuery);
+    assert.equal(c.dockingViewState().filter, keptFilter);
+    assert.match(calls.html, /data-demand-key="media"/);
+    assert.match(calls.html, /<h2>色谱填料招引<\/h2>/);
+    for (const action of ['openDockingLog', 'confirmDeleteProject', 'openDockingSupplement', 'dockingOpenReport'])
+      assert.ok(calls.html.includes(action + '(&quot;media&quot;)'), action);
+    assert.equal(calls.renders, 1);
+    assert.equal(calls.fetches + calls.writes, 0);
+    assert.equal(businessState(), before);
+  });
+
+  for (const [label, change] of [
+    ['removed', c => {delete c.PROJECTS.media;}],
+    ['outside active workspace', (c, allow) => {allow(['parent', 'filters']);c.PROJECTS.media.workspaceId = 'other';}],
+    ['pending', c => {c.PROJECTS.media.submissionState = 'pending';}],
+    ['without receipt', c => {c.DEMANDS = c.DEMANDS.filter(d => d.projKey !== 'media');}],
+    ['withdrawn', c => {c.DELETED_PROJECTS = ['media'];}],
+    ['archived', c => {c.PROJECTS.media.archived = true;}]
+  ]) test(source + ' rejects a target that is ' + label + ' without opening a sibling', () => {
+    const {c, calls, open, setAllowed} = targetFixture();
+    change(c, setAllowed);
+    open(source);
+    assert.equal(c.cur, 'parent');
+    assert.equal(c.dockingViewState().selected, 'filters');
+    assert.equal(calls.renders, 0);
+    assert.match(calls.toasts.at(-1), /不可用|已更新/);
+    assert.equal(calls.fetches + calls.writes, 0);
+  });
+}
+
+test('an older report card cannot open a replacement for the same suggestion', () => {
+  const {c, calls, open, setAllowed} = targetFixture();
+  c.PROJECTS.replacement = c.PROJECTS.media;
+  delete c.PROJECTS.media;
+  c.DEMANDS.push({id: 'replacement-receipt', projKey: 'replacement'});
+  setAllowed(['parent', 'filters', 'replacement']);
+  open('report');
+  assert.equal(c.cur, 'parent');
+  assert.equal(calls.renders, 0);
+  assert.match(calls.toasts.at(-1), /已更新/);
+  assert.equal(calls.fetches + calls.writes, 0);
+});
+
+test('a notification cannot transfer open evidence panels or scroll offsets to a different demand', () => {
+  const {c, nodes, open} = targetFixture();
+  nodes.dockingWorkspace = {querySelectorAll: () => [{open: true}]};
+  nodes.dockingDetailHost = node({scrollTop: 420});
+  nodes.dockingDetailHost.setAttribute('data-demand-key', 'filters');
+  assert.equal(c.dockingCaptureView().detail, 420);
+  let captured;
+  c.render = () => {captured = c.dockingCaptureView();};
+  open('notification');
+  assert.equal(c.dockingViewState().selected, 'media');
+  assert.equal(captured, null);
+});
