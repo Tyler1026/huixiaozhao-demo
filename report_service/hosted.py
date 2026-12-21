@@ -372,6 +372,8 @@ def main(argv=None):
         # Research children independently detect this process disappearing.
         os._exit(71)
     threading.Thread(target=watch_parent, daemon=True).start()
+    from .city_pack import start_worker
+    start_worker(store, env)
     schedule = WorkerPollSchedule()
     while True:
         phase = 'ingest'

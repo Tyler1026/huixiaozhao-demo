@@ -44,6 +44,35 @@ def _check_publication(report, verified, phase):
         raise TopicReportError('evidence_validation_failed', '研判建议或章节与审稿记录不一致，结果未保存。')
 
 
+def _public_supplement(context, mode, research, progress, base):
+    """A validated public package has no match. Send only public labels."""
+    from .city_report_evidence import inherit_exclusions
+    from .topic_reports import evidence_catalog
+    from report_service.providers import validate_https_url
+    progress({'stage': 'online_supplement', 'message': '城市包暂无该方向的原文，正在补查公开资料'})
+    findings = research(context['city'], context['topic'], mode=mode,
+                        deadline_seconds=60, progress=progress)
+    findings = inherit_exclusions(base, findings)
+    if not findings.get('evidence'):
+        raise TopicReportError('city_topic_evidence_missing', '城市包及本次公开补查均未取得该方向的有效原文。')
+    sources = findings.get('sources') or {}
+    catalog = evidence_catalog(findings)
+    try:
+        for row in catalog.values():
+            validate_https_url(row['url'])
+    except (ValueError, TypeError):
+        raise TopicReportError('evidence_validation_failed', '公开补查的来源网址校验失败。') from None
+    if (any(findings.get(k) != context[k] for k in ('city', 'topic'))
+            or not sources or not catalog or len(catalog) != len(findings['evidence'])
+            or any(row.get('retrieval') != 'fetched'
+                   or sources.get(row.get('source_id'), {}).get('retrieval') != 'fetched'
+                   for row in catalog.values())):
+        raise TopicReportError('evidence_validation_failed', '公开补查的原文与当前方向不一致，结果未保存。')
+    findings['public_research'] = dict(base['public_research'], status='public_supplement',
+                                       retrieval='fetched', network_requested=True)
+    return findings
+
+
 def serve_topic_report(handler, body, *, read_state, complete, audit,
                        research=research_topic, clock=time.monotonic, package_loader=None):
     """No source or model error can produce a successful finish event."""
@@ -102,7 +131,13 @@ def serve_topic_report(handler, body, *, read_state, complete, audit,
               local_source_count=len(context['chunks']))
         if package_loader is not None:
             event('research.status', message='正在读取当前城市已发布材料包中的原始证据', stage='city_package')
-            findings = package_loader(context, handler._scoped_state)
+            from .city_report_evidence import CITY_PACK
+            findings = package_loader(dict(context, _researchMode=mode, _allowPublicSupplement=True),
+                                      handler._scoped_state)
+            package = findings.get('public_research') or {}
+            if (package.get('version') == CITY_PACK and package.get('direction_matched') is False
+                    and not findings.get('evidence')):
+                findings = _public_supplement(context, mode, research, progress, findings)
         else:
             findings = research(context['city'], context['topic'], mode=mode,
                                 basis=context['chunks'], questions=context['confirmations'], progress=progress)

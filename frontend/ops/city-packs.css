@@ -1,0 +1,31 @@
+.ops-v3 .city-packs {display:grid;gap:16px;min-width:0;font-size:13px;line-height:1.7;color:#526580;overflow-wrap:anywhere}
+.city-packs :is(h2,h3,p) {margin:0}
+.city-packs :is(h2,h3,strong) {font-size:15px;color:#263f63;font-weight:600}
+.city-packs small {color:#647793;font-size:12px}
+.city-packs :is(.pack-row,.pack-new,.pack-destination,.pack-fact,.pack-report,.pack-empty) {padding:20px 23px}
+.city-packs :is(.pack-row,.pack-new,.pack-line,.pack-form) {display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.city-packs :is(.pack-row,.pack-new) {justify-content:space-between;gap:18px}
+.city-packs :is(.pack-row+.pack-row,.pack-fact,.pack-report) {border-top:1px solid #e8edf4}
+.city-packs .pack-copy {flex:1 1 270px;display:grid;gap:5px;min-width:0}
+.city-packs .pack-form {align-items:end;max-width:100%}
+.city-packs .pack-form label {flex:1 1 156px;min-width:0;max-width:100%}
+.city-packs .pack-form :is(select,input) {width:100%;min-width:0}
+.city-packs .pack-form button {min-height:39px}
+.city-packs .pack-destination .pack-form {max-width:630px;margin-top:9px}
+.ops-v3 .city-packs .ops-ui-subnav {margin:16px 22px;max-width:calc(100% - 44px)}
+.ops-v3 .city-packs .ops-ui-badge {background:#ebf2ff;color:#295cc2}
+.ops-v3 .city-packs :is(.pack-ready,.pack-verified) {background:#e4f6ee;color:#126745}
+.ops-v3 .city-packs .pack-pending {background:#fff5de;color:#94550b}
+.ops-v3 .city-packs :is(.pack-conflict,.pack-failed,.pack-warning) {color:#aa3d48;background:#fff1f2}
+.city-packs :is(.pack-warning,[role="status"]) {padding:8px 12px;border-radius:8px}
+.city-packs [role="status"] {background:#e4f6ee;color:#126745}
+.city-packs .pack-fact h3 {margin:9px 0 4px}
+.city-packs details {margin-top:9px}
+.city-packs :is(summary,a) {cursor:pointer;color:#2d5be3}
+.city-packs blockquote {margin:10px 0 0;padding:12px 16px;background:#f7f9fc;border-left:3px solid #bbcff6}
+.city-packs blockquote p,.city-packs .pack-report {white-space:pre-wrap;line-height:1.9;margin-top:5px}
+.city-packs .pack-empty {text-align:center;color:#647793}
+@media(max-width:740px){
+  .city-packs :is(.pack-row,.pack-new,.pack-destination,.pack-fact,.pack-report,.pack-empty) {padding:16px}
+  .city-packs .pack-form {width:100%}
+}

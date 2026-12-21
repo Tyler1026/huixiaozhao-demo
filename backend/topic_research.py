@@ -429,8 +429,15 @@ def _pdf_passages(block):
             pending.append(line[start:])
 
 
+def overlaps_excluded(text, quote, ranges):
+    """Reject a quote if any copy overlaps an excluded half-open source range."""
+    size = len(quote)
+    return any(text.find(quote, max(0, start - size + 1), end + size - 1) >= 0
+               for start, end in ranges)
+
+
 def select_source_paragraphs(text, topic, *, limit=None, mode='draft', source_title='',
-                             node_targets=(), city=''):
+                             node_targets=(), city='', preferred_quotes=(), excluded_ranges=()):
     """Relevant whole source paragraphs; never split a sentence to fit.
 
     A long, unsegmented page yields no quote instead of a misleading fragment.
@@ -473,6 +480,8 @@ def select_source_paragraphs(text, topic, *, limit=None, mode='draft', source_ti
             paragraph = paragraph.strip()
             minimum = 20 if targets or energy_topic_branches(topic) and _RESEARCH_CONSTRAINT.search(paragraph) else 35
             if not minimum <= len(paragraph) <= max_chars or paragraph in seen:
+                continue
+            if excluded_ranges and overlaps_excluded(text, paragraph, excluded_ranges):
                 continue
             # The same exact-product and industry boundary used for final
             # attachment applies here, before the per-URL excerpt limit.
@@ -525,6 +534,13 @@ def select_source_paragraphs(text, topic, *, limit=None, mode='draft', source_ti
         identified = [dict(row, id=str(index)) for index, row in enumerate(candidates)]
         selected = [{key:value for key, value in row.items() if key != 'id'}
                     for row in _balanced_report_rows(identified, limit, topic)]
+    if preferred_quotes:
+        # An approved fact only ranks already eligible paragraphs. Never turn
+        # a short fact quote into a new fragment or suppress its qualifications.
+        preferred = [row for row in candidates if any(q and q in row['quote'] for q in preferred_quotes)]
+        if preferred:
+            seen_quotes = {row['quote'] for row in preferred}
+            selected = (preferred + [row for row in selected if row['quote'] not in seen_quotes])[:limit]
     if pages:
         for row in selected:
             page = _quote_page(text, row['quote'], pages)

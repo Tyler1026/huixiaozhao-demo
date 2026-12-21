@@ -483,3 +483,122 @@ test('legacy unbound or stale demand IDs cannot match by a city and topic alone'
     assert.equal(h.ctx.DOCK_ITEMS.length,1);assert.equal(demand.arranged,undefined);
   }
 });
+
+const packInfo = (extra = {}) => ({
+  id:'a'.repeat(32), province:'浙江省', city:'湖州市', version:2, status:'ready',
+  createdAt:123456, updatedAt:234567, deliveries:[], progress:'待管理员查看并分发',
+  stats:{documents:2,verified:1,pending:1,conflict:1,queries:5,reused:1,modelCalls:4,failedQueries:1,gaps:['空间载体']},
+  ...extra,
+});
+
+async function cityPackScreen() {
+  const h=await boot();h.admin();
+  const requests=[],replies=[],messages=[],sync=[];
+  h.ctx.opsTab='reports';h.ctx.bind=()=>{};h.ctx.toast=value=>messages.push(value);
+  h.ctx.opsSyncPoll=forced=>sync.push(forced);
+  h.ctx.fetch=async (url,options)=>{
+    requests.push({url,body:JSON.parse(options.body),method:options.method,credentials:options.credentials});
+    const data=await replies.shift();
+    return response(data.ok===false?409:200,{ok:true,...data});
+  };
+  h.ctx.renderOpsV2();
+  return {...h,api:h.ctx.opsCityPacks,requests,replies,messages,sync};
+}
+
+test('city pack entry is admin-only, lazy and reversible with legacy report controls intact',async()=>{
+  const h=await cityPackScreen();
+  assert.match(h.root.innerHTML,/opsReportSearch/);
+  const open=handlers(h.root.innerHTML).find(v=>v==='opsCityPacks.open(true)');
+  assert.ok(open);assert.equal(h.requests.length,0);
+  h.ctx.AUTH.scope='gov';assert.equal(h.api.nav(),'');
+  await vm.runInContext(open,h.ctx);assert.equal(h.requests.length,0);
+  h.ctx.AUTH.scope='admin';h.replies.push({packs:[],workspaces:[]});
+  await vm.runInContext(open,h.ctx);
+  assert.deepEqual(h.requests,[{url:'/api/city-packs',method:'POST',credentials:'same-origin',body:{action:'list'}}]);
+  assert.match(h.root.innerHTML,/暂无城市包/);assert.doesNotMatch(h.root.innerHTML,/opsReportSearch/);
+  h.api.open(false);assert.match(h.root.innerHTML,/opsReportSearch/);assert.equal(h.api.isOpen(),false);
+});
+
+test('city packs need only province and city, poll progress and retry the latest failed edition',async()=>{
+  const h=await cityPackScreen(),old=packInfo({version:1,id:'b'.repeat(32),status:'failed'});
+  const queued=packInfo({status:'queued',progress:'等待公开资料采集'}),failed=packInfo({status:'failed',error:'采集失败'});
+  h.replies.push({packs:[old],workspaces:[]},{pack:queued},{packs:[failed,old],workspaces:[]},{pack:queued});
+  await h.api.open(true);
+  const province=h.input('packProvince',''),city=h.input('packCity',' 湖州市 ');
+  await h.api.create();assert.equal(h.requests.length,1);assert.match(h.messages[0],/省级地区/);
+  province.value=' 浙江省 ';
+  await Promise.all([h.api.create(),h.api.create()]);
+  assert.deepEqual(h.requests[1].body,{action:'create',province:'浙江省',city:'湖州市'});
+  assert.match(h.root.innerHTML,/等待公开资料采集/);
+  const poll=h.timeouts.findLast(t=>t.ms===6000);
+  poll.fn();await flush();assert.match(h.root.innerHTML,/采集失败/);
+  assert.deepEqual(handlers(h.api.view()).filter(v=>v.includes('retry(')),['opsCityPacks.retry("'+failed.id+'")']);
+  await h.api.retry(old.id);assert.equal(h.requests.length,3);
+  await h.api.retry(failed.id);assert.deepEqual(h.requests.at(-1).body,{action:'retry',id:failed.id});
+  assert.match(h.root.innerHTML,/已提交重试/);
+  h.api.open(false);h.timeouts.findLast(t=>t.ms===6000).fn();await flush();
+  assert.equal(h.requests.length,4);assert.equal(city.value,' 湖州市 ');
+});
+
+test('city pack detail distinguishes name-only and truncated sources, separates verdicts, and escapes all evidence',async()=>{
+  const h=await cityPackScreen(),pack=packInfo({report:'研究正文\n<iframe>',facts:[
+    {subject:'甲',predicate:'营业额',value:'1万元',status:'verified',kind:'stat',location_basis:'name_only',location:'湖州市',
+      evidence:[{title:'原文标题',quote:'<script>原文</script>',scope:'first_20_pages',url:'https://example.org/filing.pdf'}]},
+    {subject:'待核事实',reason:'待核原因',status:'pending',evidence:[{title:'<img>',quote:'第二条',url:'javascript:alert(1)'}]},
+    {subject:'冲突事实',reason:'口径冲突',status:'conflict'},
+  ]});
+  h.replies.push({packs:[packInfo()],workspaces:[]},{pack});
+  await h.api.open(true);await h.api.choose(pack.id);
+  assert.deepEqual(h.requests.at(-1).body,{action:'detail',id:pack.id});
+  const html=h.api.view();
+  assert.match(html,/4 次模型调用/);assert.match(html,/1 项采集未完成/);assert.match(html,/空间载体/);
+  assert.match(html,/实际所在地待核/);assert.match(html,/仅核对前 20 页/);
+  assert.ok(html.includes('href="https://example.org/filing.pdf"'));assert.match(html,/&lt;script&gt;原文/);
+  assert.doesNotMatch(html,/<script>|<img>|javascript:/);
+  assert.match(html,/没有省市信息匹配/);assert.doesNotMatch(html,/确认发布/);
+  vm.runInContext(handlers(html).find(v=>v==='opsCityPacks.filter("pending")'),h.ctx);
+  assert.match(h.api.view(),/待核原因/);assert.doesNotMatch(h.api.view(),/口径冲突|营业额/);
+  h.api.filter('conflict');assert.match(h.api.view(),/口径冲突/);assert.doesNotMatch(h.api.view(),/待核原因/);
+  h.api.filter('report');assert.match(h.api.view(),/研究正文\n&lt;iframe&gt;/);assert.doesNotMatch(h.api.view(),/口径冲突/);
+});
+
+test('only a manually selected exact workspace can receive a pack and a mismatched receipt never signals success',async()=>{
+  const h=await cityPackScreen(),pack=packInfo();
+  const park=(key,province='浙江',city='湖州')=>({key,province,city,orgName:'园区'+key});
+  const workspaces=[park('A'),park('B','浙江省','湖州市'),park('C','江苏省'),park('D','','湖州市'),
+    park('E','浙江','湖州新区'),park('F'),park('F','其他省')];
+  h.replies.push({packs:[pack],workspaces},{pack},
+    {pack:packInfo({deliveries:[{key:'A',ts:123}]})},{pack:packInfo({deliveries:[{key:'B',ts:456}]})});
+  await h.api.open(true);await h.api.choose(pack.id);
+  const html=h.api.view();
+  assert.match(html,/<option value="">请选择同省市的园区/);
+  assert.match(html,/园区A/);assert.match(html,/园区B/);assert.doesNotMatch(html,/ selected|园区[CDEF]/);
+  const prompts=[];let proceed=false;
+  h.ctx.confirm=text=>{prompts.push(text);return proceed;};
+  const select=h.input('opsPackTarget','A',{tagName:'SELECT'});
+  await h.api.publish();
+  for(const key of ['','C','D','E','F']){select.value=key;h.api.select(key);await h.api.publish();}
+  assert.equal(prompts.length,0);assert.equal(h.requests.length,2);
+  select.value='B';h.api.select('B');await h.api.publish();
+  assert.match(prompts[0],/V2.*园区B/);assert.match(prompts[0],/替换当前版本.*私有资料和原报告历史将保留/);
+  assert.equal(h.requests.length,2);
+  proceed=true;assert.equal(await h.api.publish(),false);
+  assert.match(h.api.view(),/尚未确认发布结果/);assert.deepEqual(h.sync,[]);
+  assert.equal(await h.api.publish(),true);
+  assert.deepEqual(h.requests.at(-1).body,{action:'publish',projectKey:'B',id:pack.id});
+  assert.match(h.api.view(),/已发布到 园区B/);assert.match(h.api.view(),/发布记录（1）/);assert.deepEqual(h.sync,[true]);
+  assert.doesNotMatch(h.api.view(),/ selected/);
+  await h.api.publish();assert.equal(h.requests.length,4);
+});
+
+test('city pack errors are readable and a response after logout cannot restore the admin panel',async()=>{
+  const h=await cityPackScreen();
+  h.replies.push({ok:false,error:'storage_unavailable',message:'暂时无法读取 <材料>'});
+  await h.api.open(true);assert.match(h.api.view(),/暂时无法读取 &lt;材料&gt;/);
+  let resolve;
+  h.replies.push(new Promise(done=>{resolve=done;}));
+  const pending=h.api.refresh();
+  h.ctx._authResetView();h.ctx.AUTH=null;
+  resolve({packs:[packInfo()],workspaces:[]});await pending;
+  assert.equal(h.api.view(),'');assert.equal(h.api.isOpen(),false);
+});

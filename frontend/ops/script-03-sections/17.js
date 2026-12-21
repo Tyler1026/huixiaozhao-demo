@@ -109,6 +109,7 @@ function _authReadSync(response){
   return response.json();
 }
 function _authResetView(){
+  if(typeof opsCityPacks!=='undefined')opsCityPacks.reset();
   if(typeof opsSyncReset==='function')opsSyncReset();
   window._opsSyncVersion=null;
   window._opsEntFlow="all";window._opsEntQ="";window._opsEnterpriseClaim=null;window._opsEnterpriseEdit=null;
@@ -299,7 +300,7 @@ function openMonthlyReportModal(city,key){
   var enabled=!workspace.monthlyEnabled;
   OPS_MONTHLY_DRAFT={city:city,projectKey:workspace.projectKey,monthlyEnabled:enabled,expectedMonthlyEnabled:workspace.monthlyEnabled,expectedNextReportAt:workspace.nextReportAt,epoch:_authEpoch,pending:false};
   openModal((enabled?'启用':'停用')+'月度报告更新',
-    '<p><strong>'+_authEscape(opsWorkspaceLabel(Object.assign({},workspace,{city:city})))+'</strong></p><p>'+(enabled?'启用后从下个月开始，每月 1 日 09:00（北京时间）自动更新报告。':'停用后不再自动安排新的月度报告。')+'</p><p class="ops-ui-muted">已排队或正在生成的报告继续处理，已有报告、邀请码和客户资料保留。</p><p id="opsMonthlyError" role="alert" style="color:#b91c1c"></p>',
+    '<p><strong>'+_authEscape(opsWorkspaceLabel(Object.assign({},workspace,{city:city})))+'</strong></p><p>'+(enabled?'启用后从下个月开始，每月 1 日 09:00（北京时间）自动生成报告。已分发城市包的机构需手动发布月报。':'停用后不再自动安排新的月度报告。')+'</p><p class="ops-ui-muted">已排队或正在生成的报告继续处理，已有报告、邀请码和客户资料保留。</p><p id="opsMonthlyError" role="alert" style="color:#b91c1c"></p>',
     '<button class="ghost-button" onclick="closeModal()">取消</button><button id="opsMonthlySave" class="primary-button" onclick="saveMonthlyReportSettings()">确认'+(enabled?'启用':'停用')+'</button>');
 }
 function saveMonthlyReportSettings(){
@@ -340,7 +341,8 @@ function renderOpsV2(){
   var root=$('#root');if(!root)return;
   if(document.body&&document.body.classList&&typeof document.body.classList.add==='function')document.body.classList.add('ops-mode');
   if(!opsNavItem(opsTab))opsTab='overview';
-  var scope=opsTab==='rag'?'rag:'+String(ragProjKey()||''):opsTab;
+  if(opsTab!=='reports')opsCityPacks.reset();
+  var scope=opsTab==='reports'?opsCityPacks.scope():opsTab==='rag'?'rag:'+String(ragProjKey()||''):opsTab;
   var samePage=_opsRenderedTab===opsTab&&_opsRenderedScope===scope,content=document.getElementById('opsContent');
   var scrollTop=samePage&&content?content.scrollTop:0;
   var saved=samePage?opsCaptureView():null;
@@ -1576,7 +1578,11 @@ function opsOverview(){
 }
 function opsReports(){
   var state=OPS_UI.reports;
-  return '<div class="ops-ui-page">'+opsPageHead('报告任务','查看每月城市报告更新、实时进度，以及下载和发布已完成的报告。')+opsMonthlyOverview()+'<div class="ops-ui-toolbar"><label class="ops-ui-search">搜索任务<input id="opsReportSearch" value="'+_authEscape(state.query)+'" placeholder="搜索城市 / 机构 / 任务编号" oninput="opsFilterChange(\'reports\',\'query\',this.value)"></label><label class="ops-ui-filter">任务状态<select id="opsReportStatus" onchange="opsFilterChange(\'reports\',\'status\',this.value)">'+[['all','全部状态'],['active','进行中'],['done','已完成'],['attention','需处理']].map(function(item){return '<option value="'+item[0]+'"'+(state.status===item[0]?' selected':'')+'>'+item[1]+'</option>';}).join('')+'</select></label></div><div id="opsReportResults">'+rrPanel(state)+'</div></div>';
+  var packs=opsCityPacks.isOpen();
+  var heading=opsPageHead('报告任务',packs?'按省市整理公开资料，核对原文后将城市包发布到指定园区。':'查看每月城市报告更新、实时进度，以及下载和发布已完成的报告。');
+  var start='<div class="ops-ui-page">'+heading+opsCityPacks.nav();
+  if(packs)return start+opsCityPacks.view()+'</div>';
+  return start+opsMonthlyOverview()+'<div class="ops-ui-toolbar"><label class="ops-ui-search">搜索任务<input id="opsReportSearch" value="'+_authEscape(state.query)+'" placeholder="搜索城市 / 机构 / 任务编号" oninput="opsFilterChange(\'reports\',\'query\',this.value)"></label><label class="ops-ui-filter">任务状态<select id="opsReportStatus" onchange="opsFilterChange(\'reports\',\'status\',this.value)">'+[['all','全部状态'],['active','进行中'],['done','已完成'],['attention','需处理']].map(function(item){return '<option value="'+item[0]+'"'+(state.status===item[0]?' selected':'')+'>'+item[1]+'</option>';}).join('')+'</select></label></div><div id="opsReportResults">'+rrPanel(state)+'</div></div>';
 }
 function opsMonthlyOverview(){
   var workspaces=opsWorkspaceList();

@@ -1021,13 +1021,17 @@ class Handler(BaseHTTPRequestHandler):
                 state = load_state(bool(_PG_AVAIL and DATABASE_URL), _db_get, SYNC_PATH)
                 self._principal = require_session(self.headers, state, admin_config=self._account_config())
                 if path in ('/api/admin-reset', '/api/kb-clean', '/api/kb-upload',
-                            '/api/kb-version', '/api/report-push-request', '/api/report-continue',
+                            '/api/kb-version', '/api/city-packs', '/api/report-push-request', '/api/report-continue',
                             '/api/report-pause', '/api/report-draft', '/api/report-repair', '/api/report-archive', '/api/funnel-review-push',
                             '/api/funnel-resource-preview', '/api/enterprise-enrich'):
                     require_admin(self._principal)
                 self._scoped_state = scoped_sync_view(state, self._principal)
             except AuthError as error:
                 return error_response(self, error)
+        if path == '/api/city-packs':
+            from backend.city_packs import handle
+            return handle(self, raw, self._account_session, self._account_config(),
+                          DATABASE_URL if _PG_AVAIL else None)
         if path == '/api/kb-edit':
             from backend.kb_edits import handle_kb_edit
             return handle_kb_edit(self, raw, self._account_session, self._account_config())
