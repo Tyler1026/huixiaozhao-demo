@@ -3,10 +3,11 @@ import json
 
 def report_file(self,use_database,read,file_path):
     import base64, urllib.parse
-    qs = urllib.parse.parse_qs(self.path.split('?', 1)[1] if '?' in self.path else '')
+    qs = urllib.parse.parse_qs(self.path.split('?', 1)[1] if '?' in self.path else '', keep_blank_values=True)
     city = (qs.get('city') or [''])[0]
     kind = (qs.get('kind') or ['full'])[0]
     request_id = (qs.get('requestId') or [''])[0]
+    project_key = (qs.get('projectKey') or [''])[0]
     def error(status, message):
         body = json.dumps({'ok': False, 'error': message}, ensure_ascii=False).encode()
         self.send_response(status); self.send_header('Content-Type', 'application/json; charset=utf-8')
@@ -14,6 +15,9 @@ def report_file(self,use_database,read,file_path):
         self.cors(); self.end_headers(); self.wfile.write(body)
     if kind not in {'full', 'short', 'research'}:
         return error(400, '不支持的报告文件类型')
+    if any(name in qs and (len(qs[name]) != 1 or not qs[name][0].strip())
+           for name in ('city', 'requestId', 'projectKey', 'kind')):
+        return error(400, '报告下载参数无效')
     try:
         if use_database:
             stored = read()
@@ -27,30 +31,46 @@ def report_file(self,use_database,read,file_path):
             raise ValueError('invalid storage')
     except Exception:
         return error(503, '报告存储暂不可用，请稍后重试')
-    # 优先从 REPORT_REQUESTS（最近一条该城市 done 且带 files 的），回退到项目 reportFiles
+    # The server has already restricted this view to authorized projects.
+    # Even for an admin, never let an old city-only link choose another park.
     files = None
     requests = [r for r in (store.get('REPORT_REQUESTS') or []) if isinstance(r, dict)]
+    def owner(row):
+        return row.get('projectKey') or row.get('targetWorkspaceKey')
+
     if request_id:
-        selected = [r for r in requests if r.get('id') == request_id and r.get('city') == city]
-        if len(selected) != 1:
+        from .city_workspaces import _region_text
+        selected = [r for r in requests if r.get('id') == request_id]
+        # Published links use the root's label, while the original request
+        # can carry a city suffix. Only an exact, unique ID can bridge them.
+        if (len(selected) != 1 or not city or not isinstance(selected[0].get('city'), str)
+                or _region_text(selected[0]['city'], '市') != _region_text(city, '市')
+                or (project_key and owner(selected[0]) != project_key)):
             return error(404, '未找到该报告申请')
         if selected[0].get('status') != 'done':
             return error(409, '该报告申请尚未完成')
         files = selected[0].get('files')
-        # An explicit request never falls back to another report for its city.
-        meta = next((m for m in (files or []) if isinstance(m, dict) and m.get('kind') == kind), None)
     else:
-        meta = None
-    done = [r for r in requests if r.get('city') == city and r.get('files')
-            and r.get('status', 'done') == 'done']
-    if done and not request_id:
-        files = done[-1]['files']
-    if not files and not request_id:
-        for pv in (store.get('PROJECTS') or {}).values():
-            if isinstance(pv, dict) and pv.get('city') == city and pv.get('reportFiles'):
-                files = pv['reportFiles']; break
-    if files and not request_id:
-        meta = next((m for m in files if m.get('kind') == kind), None)
+        done = [r for r in requests if r.get('city') == city and r.get('files')
+                and r.get('status', 'done') == 'done' and (not project_key or owner(r) == project_key)]
+        projects = {key: pv for key, pv in (store.get('PROJECTS') or {}).items()
+                    if isinstance(pv, dict) and pv.get('city') == city and pv.get('reportFiles')
+                    and (not project_key or key == project_key)}
+        if not project_key:
+            roots = {owner(row) for row in done} | set(projects)
+            for label, record in (store.get('CITY_WORKSPACES') or {}).items():
+                if isinstance(record, dict) and label.removesuffix('市') == city.removesuffix('市'):
+                    roots.add(record.get('projectKey'))
+            for key, record in (store.get('ORG_WORKSPACES') or {}).items():
+                if isinstance(record, dict) and record.get('city', '').removesuffix('市') == city.removesuffix('市'):
+                    roots.add(key)
+            if len(roots) > 1:
+                return error(409, '该地区有多个报告归属，请从对应园区选择具体报告')
+        if done:
+            files = done[-1]['files']
+        elif projects:
+            files = next(iter(projects.values()))['reportFiles']
+    meta = next((m for m in (files or []) if isinstance(m, dict) and m.get('kind') == kind), None)
     legacy_research = False
     if not meta and kind == 'research' and files:
         # The old full Word already contains every research chapter. Package

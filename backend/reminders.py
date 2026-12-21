@@ -458,9 +458,9 @@ def run_once(session_factory, *, now=None):
                 memberships = _memberships(record)
                 if not memberships:
                     continue
-                principal = _principal(user, record, next(iter(memberships)))
                 for root in list(account['workspaces']):
                     if root in memberships:
+                        principal = _principal(user, record, root, state)
                         _generate(state, principal, account, root, now)
             except AuthError as error:
                 if error.status < 500:

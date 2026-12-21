@@ -63,7 +63,7 @@ function registerPage(){
           '<input id="regInviteCode" type="text" placeholder="向招商团队获取邀请码" oninput="regClearInvalid(this);onInviteCodeInput()" autocomplete="off" style="width:100%;box-sizing:border-box;min-height:42px;padding:8px 12px;border:1px solid #d8e0ed;border-radius:9px;outline:0;font-size:14px;text-transform:uppercase;letter-spacing:.5px">'+
           '</span>'+
         '</label>'+
-        '<div id="regInviteHint" style="font-size:12px;color:#8492a6;margin-top:-4px">输入邀请码后自动识别所在城市</div>'+
+        '<div id="regInviteHint" style="font-size:12px;color:#8492a6;margin-top:-4px">输入邀请码后自动识别城市和工作区</div>'+
         '<label style="display:grid;gap:5px;font-size:12px;color:#52637a">所在城市（由邀请码自动确定）'+
           '<input id="regCity" type="text" disabled placeholder="—" style="min-height:42px;padding:8px 12px;border:1px solid #e6ebf3;border-radius:9px;outline:0;font-size:14px;background:#f6f8fc;color:#52637a"></label>'+
         '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">'+
@@ -83,27 +83,34 @@ function registerPage(){
           fld('regTitle','职务 *','如 科长')+
         '</div>'+
         '<div id="regErr" style="display:none;font-size:12px;color:#dc2626;margin-top:-2px"></div>'+
-        '<button onclick="doRegister()" style="min-height:46px;margin-top:4px;border:none;border-radius:10px;background:linear-gradient(135deg,#1a56db,#6366f1);color:#fff;font-size:15px;font-weight:650;cursor:pointer">提交注册并登录</button>'+
+        '<button id="registerSubmit" disabled onclick="doRegister()" style="min-height:46px;margin-top:4px;border:none;border-radius:10px;background:linear-gradient(135deg,#1a56db,#6366f1);color:#fff;font-size:15px;font-weight:650;cursor:pointer">提交注册并登录</button>'+
         '<button onclick="regBack()" style="min-height:40px;border:none;background:none;color:#8492a6;font-size:13px;cursor:pointer">已有账号？返回登录</button>'+
       '</div>'+
     '</div></div>';
 }
 
 var _regInviteSequence=0, _regInviteTimer=null;
-/* Server validation provides only the city, never the invitation registry. */
-function onInviteCodeInput(){
-  var input=document.getElementById('regInviteCode'),city=document.getElementById('regCity'),hint=document.getElementById('regInviteHint');
+/* Only the invitation validation endpoint identifies the target team. */
+function onInviteCodeInput(joining){
+  var inputId=joining?'joinInviteCode':'regInviteCode',input=document.getElementById(inputId),city=!joining&&document.getElementById('regCity'),
+      hint=document.getElementById(joining?'joinInviteError':'regInviteHint'),submit=document.getElementById(joining?'joinSubmit':'registerSubmit');
   if(!input)return;
   var code=input.value.trim().toUpperCase(),sequence=++_regInviteSequence;
   if(_regInviteTimer)clearTimeout(_regInviteTimer);
   if(city)city.value='';
-  if(!code){if(hint)hint.textContent='输入邀请码后自动识别所在城市';return;}
+  if(submit)submit.disabled=true;
+  if(!code){if(hint)hint.textContent='输入邀请码后自动识别城市和工作区';return;}
   if(hint){hint.textContent='正在验证邀请码…';hint.style.color='#8492a6';}
   _regInviteTimer=setTimeout(function(){
     _authJson('/api/auth/invite/validate',{inviteCode:code}).then(function(data){
-      if(sequence!==_regInviteSequence||!document.getElementById('regInviteCode')||input.value.trim().toUpperCase()!==code)return;
+      if(sequence!==_regInviteSequence||document.getElementById(inputId)!==input||input.value.trim().toUpperCase()!==code)return;
       if(city)city.value=data.city||'';
-      if(hint){hint.textContent='邀请码有效，将加入「'+(data.city||'')+'」工作区';hint.style.color='#2D5BE3';}
+      if(hint){
+        hint.textContent=data.orgName?'邀请码有效，将加入「'+data.city+' · '+data.orgName+'」工作区':
+          '邀请码有效，将加入「'+data.city+'」原工作区';
+        hint.style.color='#2D5BE3';
+      }
+      if(submit)submit.disabled=false;
     }).catch(function(error){if(sequence!==_regInviteSequence)return;if(hint){hint.textContent=error.message||'验证失败，请重试';hint.style.color='#dc2626';}});
   },300);
 }
@@ -147,17 +154,22 @@ function doLogin(){
 }
 function openJoinWorkspace(){
   if(!AUTH)return;
-  openModal('通过邀请码加入工作区','<p>加入新团队后，原工作区会保留，可随时切换。</p><input id="joinInviteCode" placeholder="请输入新团队邀请码" autocomplete="off" style="width:100%;min-height:42px"><p id="joinInviteError" style="color:#dc2626"></p>','<button class="ghost-button" onclick="closeModal()">取消</button><button class="primary-button" onclick="joinWorkspace()">加入工作区</button>');
+  openModal('通过邀请码加入工作区','<p>加入新团队后，原工作区会保留，可随时切换。</p><input id="joinInviteCode" oninput="onInviteCodeInput(true)" placeholder="请输入新团队邀请码" autocomplete="off" style="width:100%;min-height:42px"><p id="joinInviteError" style="color:#dc2626"></p>','<button class="ghost-button" onclick="closeModal()">取消</button><button id="joinSubmit" disabled class="primary-button" onclick="joinWorkspace()">确认加入工作区</button>');
 }
 function joinWorkspace(){
   if(joinWorkspace._inFlight)return joinWorkspace._inFlight;
   var input=document.getElementById('joinInviteCode'),errorEl=document.getElementById('joinInviteError'),code=(input&&input.value||'').trim().toUpperCase();
   if(!code){if(errorEl)errorEl.textContent='请输入邀请码';return;}
+  if(switchAuthWorkspace._pending)return switchAuthWorkspace._pending;
   var previousKeys=_authProjectKeys().slice(),joinEpoch=_authEpoch;
-  joinWorkspace._inFlight=_authJson('/api/auth/join',{inviteCode:code}).then(function(data){
+  joinWorkspace._inFlight=_changeAfterSave(function(){
+    if(joinEpoch!==_authEpoch||input!==document.getElementById('joinInviteCode')||input.value.trim().toUpperCase()!==code)
+      throw new Error('邀请码或会话已变化，请重新确认');
+    return _authJson('/api/auth/join',{inviteCode:code});
+  }).then(function(data){
     if(joinEpoch!==_authEpoch)throw new Error('会话已变化，请重新登录');
     if(!data.auth||!Array.isArray(data.auth.projectKeys)||previousKeys.some(function(k){return data.auth.projectKeys.indexOf(k)<0;}))throw new Error('工作区授权响应不完整，请重新登录确认');
-    closeModal();return _authWorkspaceChanged(data.auth).then(function(){toast('已加入新工作区，原工作区已保留');});
+    closeModal();return _authWorkspaceChanged(data.auth).then(function(ok){if(ok)toast('已加入「'+workspaceDisplayName(data.auth.projKey)+'」，原工作区已保留');});
   }).catch(function(error){if(errorEl)errorEl.textContent=error.message||'加入失败，请重试';}).then(function(){joinWorkspace._inFlight=null;});
   return joinWorkspace._inFlight;
 }
@@ -179,7 +191,7 @@ function reviveProjectShell(projKey, city){
   var hasRh=rh && rh.length>0;
   if(!hasRs && !hasRh) return null;            // 没有任何可恢复数据，交回原流程
   var _city=city||(rs&&rs.city)||(AUTH&&AUTH.city)||'';
-  var _c=(typeof generateKbConclusions==='function')?generateKbConclusions(_city):null;
+  var _c=(typeof generateKbConclusions==='function')?generateKbConclusions(_city,projKey):null;
   // 历史做过的方向：优先取报告状态里的记录，保留用户原有方向不丢
   var _topics=[];
   try{
@@ -218,7 +230,7 @@ function reviveProjectShell(projKey, city){
 }
 function autoProvisionCity(city){
   city=(city||'').trim(); if(!city) return null;
-  var exist=Object.keys(PROJECTS).filter(function(k){return PROJECTS[k]&&PROJECTS[k].city===city;});
+  var exist=cityKeys().filter(function(k){return PROJECTS[k]&&PROJECTS[k].city===city&&!PROJECTS[k].isDemand;});
   if(exist.length) return exist[0];
   var key='p'+Date.now().toString(36);
   var _c=generateKbConclusions(city);

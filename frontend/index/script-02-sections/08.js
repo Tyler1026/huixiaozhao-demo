@@ -27,7 +27,7 @@ function onbWorkspaceKey(city){
   var p=PROJECTS[cur];
   if(!p||p.city!==city)return '';
   if(AUTH.scope==='admin')return cur;
-  return typeof _authWorkspaceOf==='function'&&_authWorkspaceOf(cur)?cur:'';
+  return typeof _authWorkspaceOf==='function'&&_authWorkspaceOf(cur)===AUTH.projKey?cur:'';
 }
 function onbSessionCurrent(session){
   return !!session&&_onbSession===session&&session.originKey===(typeof cur==='undefined'?null:cur)
@@ -334,20 +334,21 @@ function _startProjectAnalysis(city, onboardingAns){
   };
   cur=key;
   DEMANDS.push({id:'d'+key,city:city,gov:city+'市招商局·负责人',topic:city+'产业链招引',domain:'待确认',need:'待分析',submit:'刚刚',res:'none',resLabel:'待研判',clues:0,note:'',ai:''});
-  persist();
+  var saved=persist();
 
   // 真正摄取 onboarding 阶段上传的文件（读取内容→切片→入库），修复"0个来源已扫描"
-  if(_setupFiles&&_setupFiles.length){ ingestSetupFiles(_setupFiles, key); }
+  if(_setupFiles&&_setupFiles.length){ ingestSetupFiles(_setupFiles, key, saved.snapshot); }
 
   // 启动动画，动画结束后自动进入（autoEnter=true 时跳过按钮）
   runAnalysisAnim(city, fileName, 0, null);
 }
 
 /* onboarding 阶段上传文件的真实摄取：读取内容→切片→写入 KB_FILE_CHUNKS/UPLOADS */
-function ingestSetupFiles(files, projKey){
+function ingestSetupFiles(files, projKey, snapshot){
   var epoch=originalUploadEpoch();
   if(!PROJECTS[projKey])return Promise.resolve([]);
-  var snapshot=JSON.parse(localStorage.getItem('huixiaozhao_kb_v1')||'{}');
+  // Use this tab's project snapshot even when a different team just wrote the shared cache.
+  if(!snapshot)snapshot={PROJECTS:{[projKey]:PROJECTS[projKey]}};
   return fetch('/api/sync',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(_safeSyncSnapshot(snapshot))})
     .then(function(r){return r.json();}).then(function(result){
       if(!originalUploadSessionCurrent(epoch))return [];
@@ -487,15 +488,14 @@ function ensureAiReport(topic, city){
   });
 }
 var SZ_REPORT_TEXT=''; /* 移除硬编码报告文本 */
-function generateKbConclusions(city){
+function generateKbConclusions(city,projectKey){
   // 【2026-09-29】彻底删除demo假文本（此前恢复的"随州6条硬编码"和"通用骨架占位文本"
   // 都是编出来的，不是真实数据，用户明确否决"绝不接受任何demo假数据"）。
-  // 改为从 CITY_BASE_PACKAGES 全局指针表动态读取真实城市包内容（14-Agent流水线
-  // 首轮产出，nature==='base' 的条目，见 getCityBasePackage() 定义于 03.js）。
+  // 仅读本工作区已有的报告基础资料。
   // 该城市没有基础包时，返回真正的空 known:[]，不再用任何占位假文本填充——
   // 界面应该展示真正的"未开始"状态，让干部知道需要管理员先发起报告生成，
   // 而不是被一段看起来像结论的假文字误导。
-  var base=getCityBasePackage(city); // null 或 [{icon,t,sub,tag,known}, ...] 4个标准主题
+  var base=getCityBasePackage(city,projectKey); // null 或 [{icon,t,sub,tag,known}, ...] 4个标准主题
   var byTitle={};
   if(base){ base.forEach(function(topic){ byTitle[topic.t]=topic; }); }
   function pick(title){
@@ -521,8 +521,10 @@ function showDownloadReport(){
   function esc(value){return String(value==null?'':value).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
   var files=(p.reportFiles||[]).filter(function(file){
     return file&&typeof file.name==='string'&&typeof file.downloadUrl==='string'
-      &&/^\/(?!\/)/.test(file.downloadUrl)&&p.reportRequestId
+      &&/^\/api\/report-file\?/.test(file.downloadUrl)&&p.reportRequestId&&['full','short','research'].indexOf(file.kind)>=0
       &&(!file.reportRequestId||file.reportRequestId===p.reportRequestId);
+  }).map(function(file){
+    return {name:file.name,kind:file.kind,downloadUrl:'/api/report-file?city='+encodeURIComponent(p.city||'')+'&requestId='+encodeURIComponent(p.reportRequestId)+'&kind='+file.kind};
   });
   if(p.reportRequestId&&context.state.sourceReportId===p.reportRequestId&&!files.some(function(file){return file.kind==='research';})){
     files.push({kind:'research',name:'完整研究附件（ZIP）',downloadUrl:'/api/report-file?city='+encodeURIComponent(p.city||'')+'&requestId='+encodeURIComponent(p.reportRequestId)+'&kind=research'});

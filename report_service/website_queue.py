@@ -12,7 +12,10 @@ import re
 import time
 from datetime import datetime, timedelta, timezone
 
-from backend.city_workspaces import get_city_workspace, next_month_report_at, resolve_city_workspace
+from backend.auth import AuthError
+from backend.city_workspaces import iter_workspaces, next_month_report_at
+from .full_store import Conflict, WorkspaceConflict
+from .user_materials import MaterialsPendingRepair, report_workspace, snapshot
 
 TENANT = 'website-report-queue'
 ENGINE = 'full-v1'
@@ -61,10 +64,40 @@ def _execution_policy_view(job):
     return result
 
 
-def _held_city_request(request, rows):
+def _same_scope(state, request, other):
+    """Legacy unbound requests are city-scoped only until a unique binding exists."""
+    def scope(row):
+        if not isinstance(row.get('city'), str) or not isinstance(row.get('province', ''), str):
+            return None
+        key = row.get('targetWorkspaceKey') or row.get('projectKey')
+        if not key or row.get('engine') != ENGINE:
+            try:
+                _, binding = report_workspace(state, row)
+            except AuthError:
+                return None
+            key = (binding or {}).get('projectKey')
+        return key or (row['city'], row.get('province'))
+    left = scope(request)
+    return left is not None and left == scope(other)
+
+
+def _verified_workspace(state, row, store):
+    label, binding = report_workspace(state, row)
+    read_key = getattr(store, 'report_workspace_key', None)
+    if read_key:
+        frozen = read_key(TENANT, report_id(row['id']))
+        current = binding['projectKey'] if binding else row.get('projectKey')
+        # City-only historical jobs can predate input snapshots. A new
+        # institution must always have its own original input snapshot.
+        if (frozen or current in (state.get('ORG_WORKSPACES') or {})) and frozen != current:
+            raise AuthError(409, 'report_workspace_changed', '报告材料所属园区不一致，请核对原申请')
+    return label, binding
+
+
+def _held_request(state, request, rows):
     return any(isinstance(other, dict) and other.get('id') != request.get('id')
                and other.get('engine') == ENGINE and other.get('status') in ('paused', 'pause_requested')
-               and (other.get('city'), other.get('province')) == (request.get('city'), request.get('province'))
+               and _same_scope(state, request, other)
                for other in rows)
 
 
@@ -207,13 +240,20 @@ other sync fields continue through the existing merge policy unchanged.
         elif not saved:
             if not valid_request(r) or r.get('status') != 'pending':
                 raise ValueError('new report must be a valid pending request')
-            if _held_city_request(r, old.values()):
-                raise ValueError('city report is paused; process the retained request first')
-            # Never accept client progress, artifacts or a forged completion.
-            _, binding = resolve_city_workspace(state, r['city'], r['province'])
-            rows.append({k: r[k] for k in ('id', 'city', 'province', 'mode', 'by', 'ts') if k in r}
-                        | {'status': 'pending', 'engine': ENGINE,
-                           'targetWorkspaceKey': binding['projectKey'] if binding else None})
+            # The access guard inserts the member's authorized projectKey.
+            # Never accept client targetWorkspaceKey, progress or autoPublish.
+            value = {k: r[k] for k in ('id', 'city', 'province', 'mode', 'by', 'ts') if k in r}
+            if 'projectKey' in r and (state.get('PROJECTS') or state.get('CITY_WORKSPACES')
+                                      or state.get('ORG_WORKSPACES')):
+                value['projectKey'] = r['projectKey']
+            _, binding = report_workspace(state, value)
+            value.update(status='pending', engine=ENGINE,
+                         targetWorkspaceKey=binding['projectKey'] if binding and not binding.get('standalone') else None)
+            if binding:
+                value['projectKey'] = binding['projectKey']
+            if _held_request(state, value, old.values()):
+                raise ValueError('workspace report is paused; process the retained request first')
+            rows.append(value)
         else:
             rows.append(r)
     incoming['REPORT_REQUESTS'] = rows
@@ -304,11 +344,13 @@ def request_publication(handler, raw, session_factory):
                 return reply(409, {'ok': False, 'code': 'legacy-report-requires-regeneration',
                                    'error': '历史报告缺少独立发布所需的研究材料，请重新生成后推送'})
             if target.get('engine') == ENGINE and not target.get('pushed'):
-                from backend.auth import AuthError
                 try:
-                    resolve_city_workspace(state, target['city'], target.get('province'),
-                                           project_key=target.get('targetWorkspaceKey') or
-                                           (target.get('projectKey') if _automatic_publication(target) else None))
+                    if not reqid:
+                        report_workspace(state, {'city': city, 'province': target.get('province')})
+                    _, binding = report_workspace(state, target)
+                    if ('projectKey' in body and body['projectKey'] !=
+                            (binding or target).get('projectKey')):
+                        return reply(409, {'ok': False, 'error': '报告所属园区不一致，请核对原申请'})
                 except AuthError as error:
                     return reply(error.status, {'ok': False, 'code': error.code, 'error': error.message})
             if target.get('publicationSkipped'):
@@ -329,8 +371,6 @@ def request_publication(handler, raw, session_factory):
 
 
 def website_report_for_admin(state, request_id):
-    from backend.auth import AuthError
-
     matches = [row for row in state.get('REPORT_REQUESTS') or []
                if valid_request(row) and row['id'] == request_id]
     if len(matches) != 1 or matches[0].get('engine') != ENGINE:
@@ -342,12 +382,10 @@ def website_report_for_admin(state, request_id):
 
 def continue_website_report(state, store, request_id, version, actor, *, extra_attempt=False, unverified=False):
     """Continue one website-owned report through the versioned engine policy."""
-    from backend.auth import AuthError
-    from .full_store import Conflict
-
     row = website_report_for_admin(state, request_id)
     if row.get('status') not in ('paused', 'running'):
         raise AuthError(409, 'report_state_changed', '任务状态已变化，请刷新报告任务')
+    _verified_workspace(state, row, store)
     grant = {}
     if extra_attempt:
         policy = row.get('executionPolicy') or {}
@@ -391,10 +429,11 @@ class WebsiteQueue:
         self.store, self.session = store, session
         self.read_session = read_session or session
 
-    def _held_engine_city_request(self, request, rows):
+    def _held_engine_request(self, state, request):
         # The website mirror may lag a control transaction. Never let a new
         # request bypass a retained pause in the authoritative engine.
-        if _held_city_request(request, rows):
+        rows = state.get('REPORT_REQUESTS') or []
+        if _held_request(state, request, rows):
             return True
         read_status = getattr(self.store, 'policy_status', None)
         if read_status is None:
@@ -402,7 +441,7 @@ class WebsiteQueue:
         for other in rows:
             if (not isinstance(other, dict) or other.get('id') == request.get('id')
                     or other.get('engine') != ENGINE or not valid_request(other)
-                    or (other.get('city'), other.get('province')) != (request.get('city'), request.get('province'))):
+                    or not _same_scope(state, request, other)):
                 continue
             status = read_status(TENANT, report_id(other['id']))
             if status and status.get('status') in ('paused', 'pause_requested'):
@@ -475,7 +514,6 @@ class WebsiteQueue:
         advancing the calendar. Missed months are never replayed as a backlog.
         A blocked/failed job remains active until explicitly cancelled or done.
         """
-        from backend.auth import AuthError
         now = time.time() if now is None else now
         next_at = next_month_report_at(now)
         current = datetime.fromtimestamp(now, timezone(timedelta(hours=8)))
@@ -487,18 +525,11 @@ class WebsiteQueue:
         created = 0
         with self.session() as session:
             state = json.loads(session.read())
-            registry = state.get('CITY_WORKSPACES', {})
-            if not isinstance(registry, dict):
-                return 0
             rows = state.setdefault('REPORT_REQUESTS', [])
             if not isinstance(rows, list):
                 raise ValueError('invalid report queue')
             changed = False
-            for city in registry:
-                try:
-                    binding = get_city_workspace(state, city)
-                except AuthError:
-                    continue
+            for city, binding in iter_workspaces(state, skip_invalid=True):
                 if (not binding or binding['monthlyEnabled'] is not True
                         or binding['nextReportAt'] > now * 1000):
                     continue
@@ -509,8 +540,8 @@ class WebsiteQueue:
                            'autoPublish': True, 'by': '每月自动更新'}
                 if not valid_request(request):
                     continue
-                if any(isinstance(row, dict) and row.get('city') == city
-                       and row.get('status') not in ('done', 'cancelled', 'draft_ready') for row in rows):
+                if any(isinstance(row, dict) and row.get('status') not in ('done', 'cancelled', 'draft_ready')
+                       and _same_scope(state, request, row) for row in rows):
                     continue
                 if not any(isinstance(row, dict) and row.get('id') == request['id'] for row in rows):
                     rows.append(request)
@@ -534,15 +565,27 @@ class WebsiteQueue:
                 if r.get('engine') == ENGINE and r.get('status') == 'cancelled':
                     self.store.cancel(TENANT, report_id(r['id']))
                 elif r.get('status') == 'pending' and r.get('engine') in (None, ENGINE):
-                    if self._held_engine_city_request(r, state.get('REPORT_REQUESTS') or []):
-                        waiting = '同城已有暂停报告，请先处理原任务'
+                    waiting = ('本园区已有暂停报告，请先处理原任务'
+                               if r.get('projectKey') or r.get('targetWorkspaceKey')
+                               else '同城已有暂停报告，请先处理原任务')
+                    if self._held_engine_request(state, r):
                         if r.get('step') != waiting:
                             r['step'] = waiting
                             changed = True
                         continue
-                    from .user_materials import MaterialsPendingRepair, snapshot
                     try:
                         materials = snapshot(state, r)
+                        options = {'input_context': materials} if materials is not None else {}
+                        job = self.store.create(TENANT, r['province'], r['city'], r['id'],
+                                                synthetic=False, mode=r.get('mode', 'standard'), **options)
+                    except (AuthError, WorkspaceConflict):
+                        # Leave old ambiguous rows intact for operator review.
+                        # One such row must not prevent unrelated handoffs.
+                        waiting = '报告归属园区待核对，请联系管理员'
+                        if r.get('step') != waiting:
+                            r['step'] = waiting
+                            changed = True
+                        continue
                     except MaterialsPendingRepair:
                         # Repair commits under the same state lock. Waiting here
                         # prevents a permanent snapshot of legacy short excerpts.
@@ -551,19 +594,18 @@ class WebsiteQueue:
                             r['step'] = waiting
                             changed = True
                         continue
-                    options = {'input_context': materials} if materials is not None else {}
-                    from .full_store import Conflict
-                    try:
-                        job = self.store.create(TENANT, r['province'], r['city'], r['id'],
-                                                synthetic=False, mode=r.get('mode', 'standard'), **options)
                     except Conflict:
-                        if not self._held_engine_city_request(r, state.get('REPORT_REQUESTS') or []):
+                        if not self._held_engine_request(state, r):
                             raise
-                        waiting = '同城已有暂停报告，请先处理原任务'
                         if r.get('step') != waiting:
                             r['step'] = waiting
                             changed = True
                         continue
+                    if materials:
+                        # Preserve pre-registry standalone project semantics.
+                        if not r.get('projectKey') or r.get('targetWorkspaceKey'):
+                            r['targetWorkspaceKey'] = materials['projectKey']
+                        r['projectKey'] = materials['projectKey']
                     r.update(engine=ENGINE, engineReportId=job['id'], status='running',
                              total=job['stages_total'], done=job['stages_done'],
                              step='正在准备报告输入')
@@ -634,6 +676,8 @@ class WebsiteQueue:
                            if x.get('id') == r['id'] and x.get('engine') == ENGINE), None)
             if not target or target.get('archived') or (target.get('status') == 'cancelled' and job['status'] != 'completed'):
                 return
+            if files:
+                _verified_workspace(state, target, self.store)
             before = copy.deepcopy(target)
             self._apply_progress(target, job, files)
             if target != before:
@@ -721,10 +765,7 @@ class WebsiteQueue:
             if reqid in receipts:
                 return True
             projects = state.setdefault('PROJECTS', {})
-            label, binding = resolve_city_workspace(
-                state, request['city'], request['province'],
-                project_key=target.get('targetWorkspaceKey') or
-                (target.get('projectKey') if _automatic_publication(target) else None))
+            label, binding = _verified_workspace(state, target, self.store)
             key = binding['projectKey'] if binding else 'report_' + reqid
             if _automatic_publication(target) and (not binding or target['projectKey'] != key):
                 raise ValueError('monthly report workspace changed')
@@ -765,9 +806,12 @@ class WebsiteQueue:
                                  'org': '', 'who': '', 'topic': topic,
                                  'stage': 1, 'kb': topics, 'clues': [], 'report': None,
                                  'reportRequestId': reqid, 'reportFiles': target['files']}
-            bases = state.setdefault('CITY_BASE_PACKAGES', {})
-            bases[label] = key
-            bases[request['city']] = key
+            # The city-indexed pointer predates separate institutions. Private
+            # reports for a named institution live exclusively under its root.
+            if key not in (state.get('ORG_WORKSPACES') or {}) and not (binding or {}).get('standalone'):
+                bases = state.setdefault('CITY_BASE_PACKAGES', {})
+                bases[label] = key
+                bases[request['city']] = key
             # The browser deliberately reads by exact topic to avoid showing a
             # different direction's report. Publish the saved compact verbatim
             # under this project's topic as well as the legacy text field.

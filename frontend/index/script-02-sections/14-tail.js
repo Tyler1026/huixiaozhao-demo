@@ -75,6 +75,17 @@ function restoreFromServer(callback){
               ? raw.huixiaozhao_kb_v1
               : raw;
     if(!srv||!srv.PROJECTS){window._serverSyncLock=false;if(callback)callback(false);return;}
+    // A cookie can be switched in another tab while this GET is pending.
+    if(AUTH.projKey&&!srv.PROJECTS[AUTH.projKey]&&Object.keys(srv.PROJECTS).some(function(key){
+      return srv.PROJECTS[key]&&srv.PROJECTS[key].workspaceId===key;
+    })){
+      window._serverSyncLock=false;
+      if(callback)callback(false);
+      return;
+    }
+    // Keep names for the switcher without retaining other teams' records.
+    if(typeof _rememberWorkspaceLabels==='function')_rememberWorkspaceLabels(srv.ORG_WORKSPACES,srv.PROJECTS);
+    if(typeof _activeWorkspaceSnapshot==='function')srv=_activeWorkspaceSnapshot(srv);
     // Capture the live selection when the response arrives, not when the request
     // started: a user can change direction or page while the network is pending.
     var _userCur=cur,_userTopic=cur&&PROJECTS[cur]?PROJECTS[cur].topic:null,_userView=view;
@@ -126,8 +137,7 @@ function restoreFromServer(callback){
     CITY_ACCOUNTS={};
     // 邀请码库：合并服务器与本地，不用裸覆盖（管理端可能同时在生成新码）
     INVITE_CODES={};
-    // 城市基础包指针表：同理合并，不裸覆盖
-    CITY_BASE_PACKAGES = srv.CITY_BASE_PACKAGES || {};
+    CITY_BASE_PACKAGES = {};
     if(srv.RESET_GEN){ RESET_GEN = srv.RESET_GEN; }  // 记住服务端代际,persist时带回
     // 删除墓碑：合并服务端与本地墓碑，并从恢复的数据中过滤已删项目（防复活）
     (function(){
@@ -249,11 +259,10 @@ function restoreFromServer(callback){
         });
       }
     }catch(_fd){}
-    // 不盲目用srv.cur（可能指向空项目）：选数据最多的项目
-    var _allK=Object.keys(PROJECTS); var _bestK=null,_bestKC=0;
-    _allK.forEach(function(k){var c=0;(PROJECTS[k].kb||[]).forEach(function(t){c+=(t.known||[]).length;});if(c>_bestKC){_bestKC=c;_bestK=k;}});
-    cur = (_bestK && _bestKC > 0) ? _bestK : (srv.cur&&PROJECTS[srv.cur]?srv.cur:_allK[0]||null);
-    view = (_bestKC > 0) ? 'knowledge' : (srv.view || 'setup');
+    // An empty workspace is still the selected one.
+    cur = AUTH.projKey ? (PROJECTS[AUTH.projKey]?AUTH.projKey:null)
+      : (srv.cur&&PROJECTS[srv.cur]?srv.cur:Object.keys(PROJECTS)[0]||null);
+    view = 'knowledge';
     // Restore the current selection before integrity checks and cache writes,
     // so neither another tab nor this tab briefly receives the server's old route.
     if(_userCur&&PROJECTS[_userCur]){
@@ -276,7 +285,7 @@ function restoreFromServer(callback){
       UPLOAD_TOMBS:UPLOAD_TOMBS,OPS_ENT:OPS_ENT,RESET_GEN:RESET_GEN,
       clientUser:AUTH.user,REPORT_HISTORY:typeof REPORT_HISTORY!=='undefined'?REPORT_HISTORY:{},
       syncTs:Date.now()};
-    try{localStorage.setItem(LS_KEY,JSON.stringify(_safeSyncSnapshot(flat)));}catch(_){}
+    try{localStorage.setItem(LS_KEY,JSON.stringify(Object.assign(_safeSyncSnapshot(flat),{clientWorkspace:AUTH.projKey})));}catch(_){}
     try{localStorage.setItem('hxz_uploads',JSON.stringify(_slimUploads()));}catch(_){}
     // 若 Postgres 是旧包装格式，顺手更新成扁平格式
     if(raw.huixiaozhao_kb_v1){
@@ -301,7 +310,9 @@ function clearPersist(){
     try{
       if(!AUTH||_authState!=='ready')return;
       var pending=typeof WORKSPACE_SYNC!=='undefined'&&WORKSPACE_SYNC.pending;
-      var body=workspaceSyncCurrent(pending)?pending.body:JSON.stringify(_safeSyncSnapshot(JSON.parse(localStorage.getItem(LS_KEY)||'{}')));
+      // The shared cache may already belong to another tab or workspace.
+      if(!workspaceSyncCurrent(pending))return;
+      var body=pending.body;
       if(navigator.sendBeacon){
         var blob=new Blob([body],{type:'application/json'});
         navigator.sendBeacon('/api/sync', blob);
@@ -326,8 +337,9 @@ window.addEventListener('storage', function(e){
       console.log('[sync] skip storage sync: generation/interview in progress');
       return;
     }
-    var data=_safeSyncSnapshot(JSON.parse(e.newValue));
-    if(data.clientUser!==AUTH.user)return;
+    var cached=JSON.parse(e.newValue);
+    if(cached.clientUser!==AUTH.user||typeof _workspaceCacheMatches==='function'&&!_workspaceCacheMatches(cached))return;
+    var data=_safeSyncSnapshot(cached);
     // Cross-tab snapshots are not authoritative for reset generations. Never
     // relabel old business data with this tab's newer server generation.
     if(RESET_GEN&&data.RESET_GEN!==RESET_GEN){
@@ -341,6 +353,7 @@ window.addEventListener('storage', function(e){
       return;
     }
     if(!data.PROJECTS) return;
+    if(typeof _activeWorkspaceSnapshot==='function')data=_activeWorkspaceSnapshot(data);
     // 关键修复(周期性闪烁根因)：多开政府端+管理端时，另一标签每次 persist(哪怕只是 5 秒防抖空转、
     // 仅 syncTs 变化、业务数据未变)都会派发 storage 事件，旧逻辑无条件整体覆盖内存 + render() 全量重绘
     // (#root.innerHTML 重建整页)，表现为"页面没操作也周期性自己闪一下/跳动"。
@@ -435,7 +448,6 @@ window.addEventListener('storage', function(e){
     KB_UNLOCKED=data.KB_UNLOCKED||{};
 
 
-    if(data.CITY_BASE_PACKAGES) Object.keys(data.CITY_BASE_PACKAGES).forEach(function(ck){ CITY_BASE_PACKAGES[ck]=data.CITY_BASE_PACKAGES[ck]; });
     // KB_CHAT：跨标签同步也必须按会话择优合并，绝不让另一个 tab 的旧内存 persist 回来
     // 冲掉本 tab 刚写入的问答。合并规则见 _mergeKbChat。
     _mergeKbChatTombs(data.KB_CHAT_TOMBS);
@@ -895,14 +907,14 @@ var KB_SESSION_IDLE_MS = 6*60*60*1000; // 闲置超过6小时自动开新会话
 /* Chat memory is shared only inside the server-authorized workspace. */
 function _isAuthorizedChatKey(key){
   if(!AUTH||!key||key.indexOf('city:')===0)return false;
-  if(key.indexOf('workspace:')===0)return _authProjectKeys().indexOf(key.slice(10))>=0;
-  return !!_authWorkspaceOf(key);
+  if(key.indexOf('workspace:')===0)return !!AUTH&&key.slice(10)===AUTH.projKey&&_authProjectKeys().indexOf(AUTH.projKey)>=0;
+  return !!AUTH&&!!AUTH.projKey&&_authWorkspaceOf(key)===AUTH.projKey;
 }
 function kbChatKey(key){
   key=key||cur;
   if(key&&key.indexOf('workspace:')===0)return _isAuthorizedChatKey(key)?key:null;
   var workspace=key?_authWorkspaceOf(key):AUTH&&AUTH.projKey;
-  return workspace?'workspace:'+workspace:null;
+  return workspace&&AUTH&&workspace===AUTH.projKey?'workspace:'+workspace:null;
 }
 /* Only legacy project-keyed history with an explicit authorized owner can migrate.
    Ambiguous city-keyed history stays on the server and is never copied to members. */

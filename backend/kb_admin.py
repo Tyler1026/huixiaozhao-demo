@@ -5,6 +5,7 @@ import time
 
 from .auth import AuthError, require_session
 from .auth_routes import check_origin, error_response, require_admin, respond
+from .city_workspaces import _region_text
 
 
 MAX_REQUEST_BYTES = 50 * 1024 * 1024
@@ -33,10 +34,19 @@ def maintain_kb(state, body, operation):
     key = body.get('projectKey', '')
     if not isinstance(key, str):
         raise AuthError(400, 'invalid_input', '工作区标识不正确')
-    if operation == 'version' and key not in projects:
+    if operation == 'version' and not key:
         city = body.get('city', '')
-        key = next((k for k, value in projects.items()
-                    if isinstance(value, dict) and value.get('city') == city), None)
+        if not isinstance(city, str) or not city.strip():
+            return {'ok': False, 'error': 'project not found'}
+        # Old clients may omit the ID. Never pick the first of several parks
+        # or silently switch to a different root when a supplied ID is stale.
+        matches = [k for k, value in projects.items()
+                   if isinstance(value, dict) and isinstance(value.get('city'), str)
+                   and _region_text(value['city'], '市') == _region_text(city, '市')
+                   and not value.get('isDemand') and value.get('workspaceId', k) == k]
+        if len(matches) > 1 or any(k in (state.get('ORG_WORKSPACES') or {}) for k in matches):
+            raise AuthError(409, 'city_workspace_ambiguous', '请明确选择要维护的机构')
+        key = matches[0] if matches else None
     if key not in projects or not isinstance(projects[key], dict):
         return {'ok': False, 'error': 'project not found'}
     project = projects[key]

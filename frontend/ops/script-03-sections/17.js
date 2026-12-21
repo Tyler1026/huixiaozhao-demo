@@ -9,7 +9,7 @@ function _safeProfiles(profiles){
 }
 function _safeSyncSnapshot(raw){
   var data=Object.assign({},raw||{});
-  ['USER_PROFILES','CITY_ACCOUNTS','INVITE_CODES','CITY_WORKSPACES','ACCOUNTS','AUTH','auth','password','pwd','token'].forEach(function(k){delete data[k];});
+  ['USER_PROFILES','CITY_ACCOUNTS','INVITE_CODES','CITY_WORKSPACES','ORG_WORKSPACES','ACCOUNTS','AUTH','auth','password','pwd','token'].forEach(function(k){delete data[k];});
   if(data.REPORTSTATE){data.REPORTSTATE=Object.assign({},data.REPORTSTATE);Object.keys(data.REPORTSTATE).forEach(function(key){var state=Object.assign({},data.REPORTSTATE[key]);Object.keys(state).forEach(function(field){if(/^chain/.test(field)||field==='pendingChainSaves')delete state[field];});data.REPORTSTATE[key]=state;});}
   if(data.PROJECTS){data.PROJECTS=Object.assign({},data.PROJECTS);Object.keys(data.PROJECTS).forEach(function(key){data.PROJECTS[key]=Object.assign({},data.PROJECTS[key]);delete data.PROJECTS[key].segmentLevels;});}
   if(data.huixiaozhao_kb_v1)data.huixiaozhao_kb_v1=_safeSyncSnapshot(data.huixiaozhao_kb_v1);
@@ -115,7 +115,8 @@ function _authResetView(){
   if(typeof materialResetSession==='function')materialResetSession();
   if(typeof workspaceSyncReset==='function')workspaceSyncReset();
   PROJECTS={};USER_PROFILES={};CITY_ACCOUNTS={};INVITE_CODES={};REPORT_REQUESTS=[];
-  ['KB_EDITS','REPORTSTATE','REPORT_HISTORY','UPLOADS','KB_FILE_CHUNKS','KB_CHAT','KB_CONFIRMS','KB_CONFIRM_TOMBS','KB_ITEM_TOMBS','KB_UNLOCKED','PENDING_CONFIRMS','DOCK_LOGS','SUBPROJ','UPLOAD_TOMBS','KB_CHAT_TOMBS','CITY_BASE_PACKAGES','CITY_WORKSPACES'].forEach(function(k){if(typeof window[k]!=='undefined')window[k]={};});
+  OPS_MONTHLY_DRAFT=null;ragCity=null;ragHits=null;cpCity=null;cpRaw='';cpErr='';
+  ['KB_EDITS','REPORTSTATE','REPORT_HISTORY','UPLOADS','KB_FILE_CHUNKS','KB_CHAT','KB_CONFIRMS','KB_CONFIRM_TOMBS','KB_ITEM_TOMBS','KB_UNLOCKED','PENDING_CONFIRMS','DOCK_LOGS','SUBPROJ','UPLOAD_TOMBS','KB_CHAT_TOMBS','CITY_BASE_PACKAGES','CITY_WORKSPACES','ORG_WORKSPACES'].forEach(function(k){if(typeof window[k]!=='undefined')window[k]={};});
   ['DEMANDS','REPORT_REQUESTS','OPS_ENT'].forEach(function(k){if(typeof window[k]!=='undefined')window[k]=[];});
   if(window._syncTimer){clearTimeout(window._syncTimer);window._syncTimer=null;}
   window._serverSyncLock=false;window._verifyInProgress=false;window._reportGenerating=false;
@@ -221,7 +222,43 @@ function opsCityWorkspace(city){
   if(!map||!Object.prototype.hasOwnProperty.call(map,city))return null;
   var entry=map[city];return entry&&typeof entry==='object'&&typeof entry.projectKey==='string'&&entry.projectKey?entry:null;
 }
+function opsOrgWorkspace(key){
+  var map=typeof ORG_WORKSPACES!=='undefined'&&ORG_WORKSPACES;
+  var entry=key&&map&&Object.prototype.hasOwnProperty.call(map,key)&&map[key];
+  return entry&&entry.projectKey===key&&entry.city&&entry.orgName?entry:null;
+}
+function opsWorkspace(city,key){
+  var entry=opsOrgWorkspace(key);
+  if(entry)return entry.city===city?entry:null;
+  var legacy=opsCityWorkspace(city);
+  return legacy&&legacy.projectKey===key?legacy:null;
+}
+function opsWorkspaceList(){
+  var list=[];
+  Object.keys(typeof CITY_WORKSPACES!=='undefined'&&CITY_WORKSPACES||{}).forEach(function(city){
+    var entry=opsCityWorkspace(city);
+    if(entry)list.push(Object.assign({},entry,{city:city}));
+  });
+  Object.keys(typeof ORG_WORKSPACES!=='undefined'&&ORG_WORKSPACES||{}).forEach(function(key){
+    var entry=opsOrgWorkspace(key);if(entry)list.push(entry);
+  });
+  return list.sort(function(a,b){return a.city.localeCompare(b.city)||a.projectKey.localeCompare(b.projectKey);});
+}
+function opsWorkspaceLabel(entry){
+  return entry.city+' · '+(entry.orgName||'地区主工作区')+' · '+entry.projectKey;
+}
+function opsWorkspaceOptions(){
+  return opsWorkspaceList().map(function(entry){
+    return '<option value="'+_authEscape(entry.projectKey)+'">'+_authEscape((entry.province?entry.province+' · ':'')+opsWorkspaceLabel(entry))+'</option>';
+  }).join('');
+}
+function opsSaveWorkspace(city,saved){
+  if(saved.orgName)ORG_WORKSPACES[saved.projectKey]=saved;
+  else CITY_WORKSPACES[city]=saved;
+}
 function opsWorkspaceKind(key){
+  var org=opsOrgWorkspace(key);
+  if(org)return '机构工作区';
   var project=PROJECTS[key]||{},city=opsCityWorkspace(project.city);
   if(city&&city.projectKey===key)return '地区主工作区';
   if(/^report_/.test(key))return '历史报告基础库';
@@ -230,9 +267,15 @@ function opsWorkspaceKind(key){
 function opsWorkspaceMembers(key){
   return Object.keys(USER_PROFILES||{}).filter(function(user){var p=USER_PROFILES[user]||{};return Array.isArray(p.projectKeys)?p.projectKeys.indexOf(key)>=0:p.projKey===key;});
 }
-function opsMonthlyInfo(city){
-  var workspace=opsCityWorkspace(city);if(!workspace)return {label:'未设置月度更新',next:'—',tone:'is-muted'};
-  var monthly=(typeof REPORT_REQUESTS!=='undefined'?REPORT_REQUESTS:[]).filter(function(r){return r&&!r.archived&&r.city===city&&r.projectKey===workspace.projectKey&&r.autoPublish===true&&/^\d{4}-\d{2}$/.test(r.scheduledMonth||'');}).sort(function(a,b){return String(b.scheduledMonth).localeCompare(String(a.scheduledMonth))||(b.ts||0)-(a.ts||0);})[0];
+function opsMonthlyWorkspace(city,key){
+  if(key)return opsWorkspace(city,key);
+  // 兼容仅传城市的旧入口。已有新机构时必须明确选择编号。
+  if(opsWorkspaceList().some(function(entry){return entry.city===city&&entry.orgName;}))return null;
+  return opsCityWorkspace(city);
+}
+function opsMonthlyInfo(city,key){
+  var workspace=opsMonthlyWorkspace(city,key);if(!workspace)return {label:'未设置月度更新',next:'—',tone:'is-muted'};
+  var monthly=(typeof REPORT_REQUESTS!=='undefined'?REPORT_REQUESTS:[]).filter(function(r){return r&&!r.archived&&r.city===city&&(r.projectKey||r.targetWorkspaceKey)===workspace.projectKey&&r.autoPublish===true&&/^\d{4}-\d{2}$/.test(r.scheduledMonth||'');}).sort(function(a,b){return String(b.scheduledMonth).localeCompare(String(a.scheduledMonth))||(b.ts||0)-(a.ts||0);})[0];
   var label=workspace.monthlyEnabled?'已启用，等待首轮更新':'已停用',tone='is-muted';
   if(monthly){
     label=monthly.scheduledMonth+' · '+(monthly.publicationSkipped==='newer-report-already-published'?'已有更新版本':monthly.status==='done'?(monthly.pushed?'已更新':'待发布'):({pending:'排队中',running:'生成中',pause_requested:'正在暂停',paused:'需处理',failed:'需处理',blocked:'需处理',cancelled:'已取消'}[monthly.status]||'待处理'));
@@ -243,20 +286,20 @@ function opsMonthlyInfo(city){
   if(workspace.monthlyEnabled&&workspace.nextReportAt&&!isNaN(date.getTime()))next=date.toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'})+'（北京时间）';
   return {label:label,next:next,tone:tone};
 }
-function opsMonthlyCell(city){
-  var info=opsMonthlyInfo(city),workspace=opsCityWorkspace(city);
+function opsMonthlyCell(city,key){
+  var info=opsMonthlyInfo(city,key),workspace=opsMonthlyWorkspace(city,key);
   return '<span class="ops-ui-badge '+info.tone+'">'+_authEscape(info.label)+'</span><div class="ops-ui-cell-meta">下次：'+_authEscape(info.next)+'</div>'+
-    (AUTH&&AUTH.scope==='admin'&&workspace&&typeof workspace.monthlyEnabled==='boolean'?'<button class="ops-ui-button" style="margin-top:8px" onclick="'+opsHandler('openMonthlyReportModal',city)+'">'+(workspace.monthlyEnabled?'停用月度更新':'启用月度更新')+'</button>':'');
+    (AUTH&&AUTH.scope==='admin'&&workspace&&typeof workspace.monthlyEnabled==='boolean'?'<button class="ops-ui-button" style="margin-top:8px" onclick="'+_authEscape('openMonthlyReportModal('+JSON.stringify(city)+','+JSON.stringify(workspace.projectKey)+')')+'">'+(workspace.monthlyEnabled?'停用月度更新':'启用月度更新')+'</button>':'');
 }
 var OPS_MONTHLY_DRAFT=null;
-function openMonthlyReportModal(city){
+function openMonthlyReportModal(city,key){
   if(!AUTH||AUTH.scope!=='admin'){toast('需要管理员登录');return;}
   if(OPS_MONTHLY_DRAFT&&OPS_MONTHLY_DRAFT.pending){toast('月度更新设置正在保存，请稍候');return;}
-  var workspace=opsCityWorkspace(city);if(!workspace||typeof workspace.monthlyEnabled!=='boolean'){toast('未找到地区主工作区，请刷新后重试');return;}
+  var workspace=opsMonthlyWorkspace(city,key);if(!workspace||typeof workspace.monthlyEnabled!=='boolean'){toast('未找到工作区，请刷新后重试');return;}
   var enabled=!workspace.monthlyEnabled;
   OPS_MONTHLY_DRAFT={city:city,projectKey:workspace.projectKey,monthlyEnabled:enabled,expectedMonthlyEnabled:workspace.monthlyEnabled,expectedNextReportAt:workspace.nextReportAt,epoch:_authEpoch,pending:false};
   openModal((enabled?'启用':'停用')+'月度报告更新',
-    '<p><strong>'+_authEscape(city)+'</strong> · 地区主工作区</p><p>'+(enabled?'启用后从下个月开始，每月 1 日 09:00（北京时间）自动更新报告。':'停用后不再自动安排新的月度报告。')+'</p><p class="ops-ui-muted">已排队或正在生成的报告继续处理，已有报告、邀请码和客户资料保留。</p><p id="opsMonthlyError" role="alert" style="color:#b91c1c"></p>',
+    '<p><strong>'+_authEscape(opsWorkspaceLabel(Object.assign({},workspace,{city:city})))+'</strong></p><p>'+(enabled?'启用后从下个月开始，每月 1 日 09:00（北京时间）自动更新报告。':'停用后不再自动安排新的月度报告。')+'</p><p class="ops-ui-muted">已排队或正在生成的报告继续处理，已有报告、邀请码和客户资料保留。</p><p id="opsMonthlyError" role="alert" style="color:#b91c1c"></p>',
     '<button class="ghost-button" onclick="closeModal()">取消</button><button id="opsMonthlySave" class="primary-button" onclick="saveMonthlyReportSettings()">确认'+(enabled?'启用':'停用')+'</button>');
 }
 function saveMonthlyReportSettings(){
@@ -268,7 +311,9 @@ function saveMonthlyReportSettings(){
     if(draft.epoch!==_authEpoch)return false;
     var saved=data.cityWorkspace;
     if(data.city!==draft.city||data.projectKey!==draft.projectKey||typeof data.changed!=='boolean'||!saved||saved.projectKey!==draft.projectKey||saved.monthlyEnabled!==draft.monthlyEnabled||typeof saved.nextReportAt!=='number'||!Number.isFinite(saved.nextReportAt)||saved.nextReportAt<0)throw new Error('保存响应不完整，请刷新后检查');
-    CITY_WORKSPACES[draft.city]=saved;
+    var original=opsWorkspace(draft.city,draft.projectKey);
+    if(!original||saved.orgName!==original.orgName||saved.city&&saved.city!==draft.city||saved.orgName&&!saved.city)throw new Error('工作区已变化，请刷新后检查');
+    opsSaveWorkspace(draft.city,saved);
     if(OPS_MONTHLY_DRAFT===draft){OPS_MONTHLY_DRAFT=null;if(document.getElementById('opsMonthlySave'))closeModal();}
     render();toast(draft.monthlyEnabled?'月度报告更新已启用，下个月开始执行':'月度报告更新已停用');return true;
   }).catch(function(failure){if(draft.epoch===_authEpoch){if(error&&error.isConnected!==false)error.textContent=failure.message||'尚未保存，请重试';else toast(failure.message||'尚未保存，请重试');}return false;}).then(function(result){draft.pending=false;if(button&&button.isConnected!==false)button.disabled=false;return result;});
@@ -345,6 +390,7 @@ function ragCanCommitMessage(message,key){return !!message&&message.role==='assi
 function ragSelectWorkspace(key){ragCity=key;ragTopic=0;ragHits=null;renderOpsV2();}
 function ragWorkspaceLabel(key){
   var p=PROJECTS[key]||{},kind=opsWorkspaceKind(key),name=p.org||p.name||'';
+  if(kind==='机构工作区')return opsOrgWorkspace(key).orgName+' · '+key;
   if(kind==='旧工作区'){
     var siblings=Object.keys(PROJECTS).filter(function(k){return PROJECTS[k]&&PROJECTS[k].city===p.city&&Array.isArray(PROJECTS[k].kb)&&opsWorkspaceKind(k)==='旧工作区';}).sort();
     kind+=' '+(siblings.indexOf(key)+1);
@@ -355,7 +401,7 @@ function ragWorkspaceKeys(){
   return Object.keys(PROJECTS).filter(function(key){
     var p=PROJECTS[key];if(!p||!Array.isArray(p.kb))return false;
     // Registered city roots stay available before their first material upload.
-    if(opsWorkspaceKind(key)==='地区主工作区')return true;
+    if(['地区主工作区','机构工作区'].indexOf(opsWorkspaceKind(key))>=0)return true;
     // Demand records and other children belong in project management. Their
     // evidence, reports and follow-up records are never removed by this view.
     var parent=p.workspaceId||p.parentProjectKey||p.parentKey||p.parentProjKey||p.parent;
@@ -391,12 +437,13 @@ function ragProjKey(){
   var keys=ragWorkspaceKeys();
   if(!keys.length) return null;
   if(!ragCity||keys.indexOf(ragCity)<0){
-    var previous=PROJECTS[ragCity],workspace=previous&&opsCityWorkspace(previous.city);
+    ragHits=null;ragTopic=0;
+    var previous=PROJECTS[ragCity],workspace=previous&&opsWorkspace(previous.city,previous.workspaceId||ragCity);
     if(workspace&&keys.indexOf(workspace.projectKey)>=0){ragCity=workspace.projectKey;return ragCity;}
     // 默认优先：流水线初始化过的项目(kbInitTs) > 材料量最大的项目
     var best=keys.slice().sort(function(a,b){
       var pa=PROJECTS[a],pb=PROJECTS[b];
-      var ma=opsWorkspaceKind(a)==='地区主工作区'?1:0,mb=opsWorkspaceKind(b)==='地区主工作区'?1:0;if(ma!==mb)return mb-ma;
+      var ma=opsWorkspace(pa.city,a)?1:0,mb=opsWorkspace(pb.city,b)?1:0;if(ma!==mb)return mb-ma;
       var ia=pa.kbInitTs?1:0, ib=pb.kbInitTs?1:0;
       if(ia!==ib) return ib-ia;
       var ca=pa.kb.reduce(function(s,t){return s+(t.known||[]).length;},0);
@@ -414,7 +461,7 @@ function ragCityOptions(){
 function opsRagSelectTab(tab){if(['materials','upload','query','history'].indexOf(tab)<0)return;OPS_UI.rag.tab=tab;renderOpsV2();}
 function opsRag(){
   var key=ragProjKey();ragEnsureChatWorkspace(key);
-  var actions='<button class="ops-ui-button is-primary" onclick="ragAddCityModal()">＋ 设置地区工作区</button>';
+  var actions='<button class="ops-ui-button is-primary" onclick="ragAddCityModal()">＋ 开通机构</button>';
   var head=opsPageHead('城市智库','按工作区维护材料、补充事实和核对检索结果。',actions);
   if(!key)return '<div class="ops-ui-page">'+head+opsEmpty('暂无已初始化的城市智库','先设置地区主工作区与邀请码，再上传材料或生成城市报告。','research')+'</div>';
   var p=PROJECTS[key],total=knowledgeMaterialCorpus(key,p).length,rs=REPORTSTATE[key]||{};
@@ -748,10 +795,10 @@ function ragCmSubmit(){
    混合展示——那种视图分不清一条材料是流水线基础研判还是某个账号自己补的，也看不出
    到底是谁补的。左侧完全只读；右侧脱离主题概念，平铺该工作区全部补充材料按账号分组。*/
 function ragBaseVsSupportLayout(p,key){
-  var base=getCityBasePackage(p.city);
-  var baseHtml=!base?
+  var base=getCityBasePackage(p.city,key);
+  var baseHtml=!base||!base.some(function(section){return section.known&&section.known.length;})?
     '<div style="padding:24px 16px;text-align:center;color:#9aa5b5;font-size:12.5px">'+
-      '该城市还没有基础包<br>请先在「报告任务」生成并发布报告，再为城市配置基础包。'+
+      '当前工作区还没有基础包<br>请到「报告任务」为此工作区生成并发布报告。'+
     '</div>':
     base.map(function(t,index){
       return '<button type="button" class="rag-base-category" onclick="'+dockingActionCall('ragBaseOpenCategory',[key,index])+'" style="display:block;width:100%;text-align:left;background:#fff;border:0;padding:10px 14px;border-bottom:1px solid #eef2f7;cursor:pointer" aria-label="阅读'+ragEsc(t.t==='政策、规划与领导关注'?'政策、规划与国家战略':t.t)+'基础材料">'+
@@ -767,7 +814,7 @@ function ragBaseVsSupportLayout(p,key){
   var left='<div style="border:1px solid #e3ebf6;border-radius:10px;background:#fff;overflow:hidden;align-self:start">'+
     '<div style="padding:12px 14px;background:#fafbfd;border-bottom:1px solid #eef2f7">'+
       '<div style="font-size:12.5px;font-weight:700;color:#0b183b"><span data-ops-icon="resource"></span> 基础包（只读）</div>'+
-      '<div style="font-size:10.5px;color:#9aa5b5;margin-top:2px">城市研判基础材料 · 共 '+baseTotal+' 条 · 全部工作区共享同一份</div>'+
+      '<div style="font-size:10.5px;color:#9aa5b5;margin-top:2px">城市研判基础材料 · 共 '+baseTotal+' 条 · 当前工作区</div>'+
     '</div>'+
     '<div style="max-height:420px;overflow-y:auto">'+baseHtml+'</div>'+
     '<div style="padding:10px 14px;border-top:1px solid #eef2f7">'+
@@ -958,45 +1005,26 @@ function ragLoadLog(){
    打开即读缓存；材料更新后点「重新生成」重算。 */
 var cpCity=null, cpBusy=false, cpErr='', cpRaw='';
 
-/* 有材料的城市：按城市去重，代表项取材料最多者（与 ragCityOptions 同口径）*/
+/* 画像以工作区为单位，每个工作区只读本项目的资料与问卷。 */
 function cpCityMap(){
-  var byCity=Object.create(null);
-  Object.keys(PROJECTS).forEach(function(k){
-    var p=PROJECTS[k];
-    if(!p||!p.kb||!p.kb.some(function(t){return (t.known||[]).length;})) return;
-    var c=p.city||k;
-    if(!byCity[c]){ byCity[c]=k; return; }
-    var pc=PROJECTS[byCity[c]];
-    var nc=pc.kb.reduce(function(s,t){return s+(t.known||[]).length;},0);
-    var nk=p.kb.reduce(function(s,t){return s+(t.known||[]).length;},0);
-    if(nk>nc) byCity[c]=k;
+  var byKey=Object.create(null);
+  ragWorkspaceKeys().forEach(function(key){
+    var p=PROJECTS[key];
+    if(p.profile||knowledgeMaterialCorpus(key,p).length)byKey[key]=key;
   });
-  Object.keys(byCity).forEach(function(city){
-    var registry=typeof CITY_WORKSPACES!=='undefined'&&CITY_WORKSPACES[city];
-    if(registry&&PROJECTS[registry.projectKey])byCity[city]=registry.projectKey;
-  });
-  return byCity;
+  return byKey;
 }
 function cpProjKey(){
-  var m=cpCityMap(), cities=Object.keys(m);
-  if(!cities.length) return null;
-  if(cpCity && m[cpCity]) return m[cpCity];
-  cpCity=cities[0];
-  return m[cpCity];
+  var map=cpCityMap();
+  if(!map[cpCity])cpCity=Object.keys(map)[0]||null;
+  return cpCity;
 }
-/* 只读当前选定工作区：同城名称不构成资料共享授权。 */
-function cpCorpus(city){
-  var key=cpCityMap()[city];return key?knowledgeMaterialCorpus(key,PROJECTS[key]):[];
+function cpCorpus(id){
+  var key=Object.prototype.hasOwnProperty.call(PROJECTS,id)?id:cpCityMap()[id];return key?knowledgeMaterialCorpus(key,PROJECTS[key]):[];
 }
-/* 该城市的问卷答案：同城任一项目填过就算（政府端按项目存）*/
-function cpOnboarding(city){
-  var found=null, selected=cpCityMap()[city];
-  Object.keys(PROJECTS).forEach(function(k){
-    var p=PROJECTS[k];
-    if(!p||k!==selected||found) return;
-    if(p.onboarding && Object.keys(p.onboarding).length) found=p.onboarding;
-  });
-  return found;
+function cpOnboarding(id){
+  var key=Object.prototype.hasOwnProperty.call(PROJECTS,id)?id:cpCityMap()[id],ob=key&&PROJECTS[key].onboarding;
+  return ob&&Object.keys(ob).length?ob:null;
 }
 /* 问卷 → {options,custom}（与政府端 onboardingPrefs 同口径，管理端自带一份避免跨文件依赖）*/
 var CP_Q=[['park','您重点招商的产业园区是'],['capacity','产业园区的承载能力为'],
@@ -1014,8 +1042,8 @@ function cpPrefs(ob){
   return {options:opts.join('\n'), custom:cus.join('\n')};
 }
 /* 访谈类材料条数：访谈信息完备度的客观指标 */
-function cpInterviewCount(city){
-  return cpCorpus(city).filter(function(c){return c.nature==='interview';}).length;
+function cpInterviewCount(key){
+  return cpCorpus(key).filter(function(c){return c.nature==='interview';}).length;
 }
 /* ── 生成画像：吃全量语料 + 问卷 → 结构化 JSON 缓存到 PROJECTS[key].profile ── */
 function cpGenerate(force){
@@ -1024,10 +1052,10 @@ function cpGenerate(force){
   var sourceIdentity=savedEvidenceIdentity(key,topic)+'|'+JSON.stringify(p.onboarding||{});
   var revision=typeof cpProfileRevision==='function'?cpProfileRevision(key):'';
   function current(){return PROJECTS[key]&&(PROJECTS[key].topic||'')===topic&&(savedEvidenceIdentity(key,topic)+'|'+JSON.stringify(PROJECTS[key].onboarding||{}))===sourceIdentity&&(typeof _authEpoch==='number'?_authEpoch:0)===epoch;}
-  var corpus=cpCorpus(city);
+  var corpus=cpCorpus(key);
   if(!corpus.length){cpErr='该城市暂无智库材料，无法生成画像';renderOpsV2();return;}
   cpBusy=true;cpErr='';cpRaw='';renderOpsV2();
-  var ob=cpOnboarding(city);
+  var ob=cpOnboarding(key);
   var body={question:'为'+city+'生成城市画像：客观自身条件与招商偏好',projectKey:key,topic:topic,reportRequestId:requestId,mode:'city_profile',stream:true,sourceRevision:revision};
   var controller=typeof AbortController==='function'?new AbortController():null,timer=null;
   if(controller&&typeof setTimeout==='function')timer=setTimeout(function(){controller.abort();},210000);
@@ -1103,8 +1131,8 @@ function cpEsc(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</
 function cpCityOptions(){
   var m=cpCityMap();
   return Object.keys(m).map(function(c){
-    var n=cpCorpus(c).length;
-    return '<option value="'+cpEsc(c)+'"'+(c===cpCity?' selected':'')+'>'+cpEsc(c)+'（'+n+' 条）</option>';
+    var project=PROJECTS[c],n=knowledgeMaterialCorpus(c,project).length;
+    return '<option value="'+cpEsc(c)+'"'+(c===cpCity?' selected':'')+'>'+cpEsc((project.city||'未填写城市')+' · '+ragWorkspaceLabel(c))+'（'+n+' 条）</option>';
   }).join('');
 }
 function cpStat(icon,label,val,sub){
@@ -1422,15 +1450,15 @@ function opsCityProfile(){
   if(!key)return '<div class="ops-ui-page">'+opsPageHead('城市画像','查看城市客观条件、招商偏好及其依据。')+opsEmpty('暂无可画像的城市','请先在「报告任务」生成报告并发布到城市智库。')+'</div>';
   var p=PROJECTS[key], city=p.city||key;
   var prof=p.profile||null;
-  var nChunks=cpCorpus(city).length;
-  var ob=cpOnboarding(city);
-  var nItv=cpInterviewCount(city);
+  var nChunks=cpCorpus(key).length;
+  var ob=cpOnboarding(key);
+  var nItv=cpInterviewCount(key);
   var ts=prof&&prof.__ts?new Date(prof.__ts):null;
   var tsStr=ts?((ts.getMonth()+1)+'/'+ts.getDate()+' '+ts.getHours()+':'+('0'+ts.getMinutes()).slice(-2)):'—';
   var stale=!!(prof&&(prof.profile_contract!=='city-profile-v2'||!prof.clientRevision||prof.clientRevision!==cpProfileRevision(key)));
 
   var action='<button class="ops-ui-button is-primary" onclick="cpGenerate(1)"'+(cpBusy?' disabled':'')+'>'+(cpBusy?'生成中…':prof?'重新生成':'生成城市画像')+'</button>';
-  var head=opsPageHead('城市画像','查看城市客观条件、招商偏好及其依据。',action)+'<div class="ops-ui-workspacebar"><label class="ops-ui-filter">当前城市<select id="opsProfileCity" onchange="cpCity=this.value;cpErr=\'\';renderOpsV2()">'+cpCityOptions()+'</select></label><span class="ops-ui-muted">'+cpEsc(p.org||'')+(prof?' · 生成于 '+tsStr:'')+'</span></div>';
+  var head=opsPageHead('城市画像','查看城市客观条件、招商偏好及其依据。',action)+'<div class="ops-ui-workspacebar"><label class="ops-ui-filter">当前工作区<select id="opsProfileCity" onchange="cpCity=this.value;cpErr=\'\';renderOpsV2()">'+cpCityOptions()+'</select></label><span class="ops-ui-muted">'+cpEsc(p.org||'')+(prof?' · 生成于 '+tsStr:'')+'</span></div>';
 
   // 数据源条：明确告诉运营方这份画像吃了什么
   var srcBar='<div class="ops-ui-metric-grid">'+
@@ -1541,19 +1569,19 @@ function opsOverview(){
   var metrics=[['报告任务',reports.length,activeReports+' 进行中 · '+attention+' 需处理','reports'],['招商项目',demandCount,Object.keys(cities).length+' 个城市工作数据','demands'],['生效邀请码',activeCodes,codes.length+' 个邀请码总计','invitations'],['注册用户',users.length,'查看联系人与所属工作区','users']];
   var stats='<div class="ops-ui-stats">'+metrics.map(function(m){return '<button class="ops-ui-stat" onclick="'+opsHandler('opsGo',m[3])+'"><span class="ops-brand-stat-label">'+opsIcon({reports:'report',demands:'demand',invitations:'permissions',users:'account'}[m[3]],17)+m[0]+'</span><strong class="ops-ui-stat-value">'+m[1]+'</strong><span class="ops-ui-muted">'+m[2]+'</span></button>';}).join('')+'</div>';
   var recentReports=reports.slice().sort(function(a,b){return (b.ts||0)-(a.ts||0);}).slice(0,5);
-  var reportBody=recentReports.length?'<div class="ops-ui-recent">'+recentReports.map(function(r){return '<button class="ops-ui-recent-row" onclick="'+opsHandler('opsGo','reports')+'"><span><strong>'+_authEscape(r.city||'未填写城市')+'</strong><small>'+_authEscape(r.id||'报告申请')+' · '+opsDate(r.ts)+'</small></span><span class="ops-ui-badge '+(opsReportLabel(r)==='需处理'?'is-danger':r.status==='done'?'is-on':'is-muted')+'">'+opsReportLabel(r)+'</span></button>';}).join('')+'</div>':opsEmpty('暂无报告任务','在报告任务中选择城市并提交申请。');
+  var reportBody=recentReports.length?'<div class="ops-ui-recent">'+recentReports.map(function(r){return '<button class="ops-ui-recent-row" onclick="'+opsHandler('opsGo','reports')+'"><span><strong>'+_authEscape(rrWorkspaceName(r)||'未填写城市')+'</strong><small>'+_authEscape(r.id||'报告申请')+' · '+opsDate(r.ts)+'</small></span><span class="ops-ui-badge '+(opsReportLabel(r)==='需处理'?'is-danger':r.status==='done'?'is-on':'is-muted')+'">'+opsReportLabel(r)+'</span></button>';}).join('')+'</div>':opsEmpty('暂无报告任务','在报告任务中选择城市并提交申请。');
   var recentInvites=codes.slice().sort(function(a,b){return (INVITE_CODES[b].createdAt||0)-(INVITE_CODES[a].createdAt||0);}).slice(0,5);
   var inviteBody=recentInvites.length?'<div class="ops-ui-recent">'+recentInvites.map(function(code){var inv=INVITE_CODES[code];return '<button class="ops-ui-recent-row" onclick="'+opsHandler('opsGo','invitations')+'"><span><strong>'+_authEscape(inv.city||'未填写城市')+'</strong><small>工作区 '+_authEscape(inv.projKey||'—')+' · '+(inv.usedBy||[]).length+' 人使用</small></span><span class="ops-ui-badge '+(inv.revoked?'is-danger':inv.distributed?'is-on':'is-muted')+'">'+(inv.revoked?'已作废':inv.distributed?'已分发':'待分发')+'</span></button>';}).join('')+'</div>':opsEmpty('暂无邀请码','生成邀请码后，可邀请城市团队注册加入。');
   return '<div class="ops-ui-page">'+opsPageHead('运营总览','从这里查看待处理事项，进入具体页面开展工作。','<button class="ops-ui-button is-primary" onclick="opsGo(\'reports\')">进入报告任务</button>')+opsBrandOverviewHero()+stats+opsBrandShortcuts()+'<div class="ops-ui-dashboard"><section class="ops-ui-card"><div class="ops-ui-card-head"><h2>最近报告任务</h2><button class="ops-ui-button" onclick="opsGo(\'reports\')">查看全部</button></div>'+reportBody+'</section><section class="ops-ui-card"><div class="ops-ui-card-head"><h2>最近邀请码</h2><button class="ops-ui-button" onclick="opsGo(\'invitations\')">管理邀请码</button></div>'+inviteBody+'</section></div></div>';
 }
 function opsReports(){
   var state=OPS_UI.reports;
-  return '<div class="ops-ui-page">'+opsPageHead('报告任务','查看每月城市报告更新、实时进度，以及下载和发布已完成的报告。')+opsMonthlyOverview()+'<div class="ops-ui-toolbar"><label class="ops-ui-search">搜索任务<input id="opsReportSearch" value="'+_authEscape(state.query)+'" placeholder="搜索城市 / 省份 / 任务编号" oninput="opsFilterChange(\'reports\',\'query\',this.value)"></label><label class="ops-ui-filter">任务状态<select id="opsReportStatus" onchange="opsFilterChange(\'reports\',\'status\',this.value)">'+[['all','全部状态'],['active','进行中'],['done','已完成'],['attention','需处理']].map(function(item){return '<option value="'+item[0]+'"'+(state.status===item[0]?' selected':'')+'>'+item[1]+'</option>';}).join('')+'</select></label></div><div id="opsReportResults">'+rrPanel(state)+'</div></div>';
+  return '<div class="ops-ui-page">'+opsPageHead('报告任务','查看每月城市报告更新、实时进度，以及下载和发布已完成的报告。')+opsMonthlyOverview()+'<div class="ops-ui-toolbar"><label class="ops-ui-search">搜索任务<input id="opsReportSearch" value="'+_authEscape(state.query)+'" placeholder="搜索城市 / 机构 / 任务编号" oninput="opsFilterChange(\'reports\',\'query\',this.value)"></label><label class="ops-ui-filter">任务状态<select id="opsReportStatus" onchange="opsFilterChange(\'reports\',\'status\',this.value)">'+[['all','全部状态'],['active','进行中'],['done','已完成'],['attention','需处理']].map(function(item){return '<option value="'+item[0]+'"'+(state.status===item[0]?' selected':'')+'>'+item[1]+'</option>';}).join('')+'</select></label></div><div id="opsReportResults">'+rrPanel(state)+'</div></div>';
 }
 function opsMonthlyOverview(){
-  var map=typeof CITY_WORKSPACES!=='undefined'&&CITY_WORKSPACES||{},cities=Object.keys(map).filter(function(city){return !!opsCityWorkspace(city);}).sort();
-  if(!cities.length)return opsEmpty('暂无月度更新地区','在「地区与邀请码」设置地区主工作区，可按需启用每月 1 日 09:00（北京时间）的报告更新。');
-  return '<section class="ops-ui-card" style="margin-bottom:16px"><div class="ops-ui-card-head"><h2>月度报告更新</h2><span class="ops-ui-muted">每月 1 日 09:00（北京时间）</span></div><div class="ops-ui-table-wrap"><table class="ops-ui-table"><thead><tr><th scope="col">地区</th><th scope="col">状态与下次更新</th></tr></thead><tbody>'+cities.map(function(city){return '<tr><td>'+_authEscape(city)+'</td><td>'+opsMonthlyCell(city)+'</td></tr>';}).join('')+'</tbody></table></div></section>';
+  var workspaces=opsWorkspaceList();
+  if(!workspaces.length)return opsEmpty('暂无月度更新地区','在「地区与邀请码」开通工作区，可按需启用每月 1 日 09:00（北京时间）的报告更新。');
+  return '<section class="ops-ui-card" style="margin-bottom:16px"><div class="ops-ui-card-head"><h2>月度报告更新</h2><span class="ops-ui-muted">每月 1 日 09:00（北京时间）</span></div><div class="ops-ui-table-wrap"><table class="ops-ui-table"><thead><tr><th scope="col">地区</th><th scope="col">状态与下次更新</th></tr></thead><tbody>'+workspaces.map(function(w){return '<tr><td>'+_authEscape(opsWorkspaceLabel(w))+'</td><td>'+opsMonthlyCell(w.city,w.projectKey)+'</td></tr>';}).join('')+'</tbody></table></div></section>';
 }
 function opsDemandSpecificationHtml(item){
   if(!item||(!item.demandSpec&&item.demandContract!=='industry-demand-v1'))return '';
@@ -1600,8 +1628,9 @@ function opsDemandResults(){
     if(x.isDemand!==true)return false;
     if(typeof opsIsSubmittedDemand==='function'&&!opsIsSubmittedDemand(k,x))return false;
     var state=OPS_UI.demands,q=state.query.trim().toLowerCase();
+    var org=typeof opsOrgWorkspace==='function'&&opsOrgWorkspace(x.workspaceId||k);
     if(q)companyHits[k]=companyMatches(k,x,q);
-    return (!state.city||x.city===state.city)&&(!state.status||state.status==='all'||(typeof opsIntakeStatus==='function'&&opsIntakeStatus(x)===state.status))&&(!q||companyHits[k].length||[k,x.city,x.topic,x.demandTitle,x.org,(x.demandSpec||{}).description,(x.demandSpec||{}).conditions,(x.selectedPriority||{}).focus].join(' ').toLowerCase().indexOf(q)>=0);
+    return (!state.city||x.city===state.city)&&(!state.status||state.status==='all'||(typeof opsIntakeStatus==='function'&&opsIntakeStatus(x)===state.status))&&(!q||companyHits[k].length||[k,x.city,x.topic,x.demandTitle,x.org,org&&org.orgName,(x.demandSpec||{}).description,(x.demandSpec||{}).conditions,(x.selectedPriority||{}).focus].join(' ').toLowerCase().indexOf(q)>=0);
   });
 
   if(!projKeys.length)return opsEmpty('暂无符合条件的招商项目','政府端正式提交的招商需求会出现在这里；可调整筛选后再查看。');
@@ -1817,42 +1846,38 @@ function opsDemandResults(){
     return head+body;
   }
 
-  // 按城市分组
-  var cityGroups = Object.create(null); var cityOrder = [];
+  // 同城的需求按根工作区分组，缺少归属的历史项目仅展示自己的资料。
+  var groupsByRoot=Object.create(null),rootOrder=[],cities=new Set();
   projKeys.forEach(function(k){
-    var c = (PROJECTS[k]||{}).city || '未分类';
-    if(!cityGroups[c]){ cityGroups[c]=[]; cityOrder.push(c); }
-    cityGroups[c].push(k);
+    var p=PROJECTS[k],root=p.workspaceId||k;
+    cities.add(p.city);
+    if(!groupsByRoot[root]){groupsByRoot[root]=[];rootOrder.push(root);}
+    groupsByRoot[root].push(k);
   });
-  if(window.__opsCityOpen == null){
-    window.__opsCityOpen = Object.create(null);
-    cityOrder.forEach(function(c){ window.__opsCityOpen[c] = true; });
-  }
-  var groups = cityOrder.map(function(city){
-    var keys = cityGroups[city];
-    var isOpen = window.__opsCityOpen[city] !== false;
+  if(!window.__opsCityOpen)window.__opsCityOpen=Object.create(null);
+  var groups=rootOrder.map(function(root){
+    var keys=groupsByRoot[root],city=PROJECTS[keys[0]].city||'未分类';
+    var isOpen=window.__opsCityOpen[root]!==false;
     var maxStageProject = keys.map(function(k){return demandDisplayProject(k,PROJECTS[k]);}).reduce(function(latest,p){
       return !latest || p.stage>latest.stage?p:latest;
     },null);
     var maxStage = maxStageProject.stage;
-    // 材料/城市智库确认是「城市级共享数据」，政府端上传在城市工作区(父项目 sz)上，
-    // 而 keys 已过滤掉父项目 → 必须按「该城市全部项目」统计，否则显示「暂无材料」。
-    var allCityKeys = Object.keys(PROJECTS).filter(function(k){ return (PROJECTS[k]||{}).city === city; });
-    var totalUps = allCityKeys.reduce(function(n,k){ return n+((UPLOADS[k]||[]).length); }, 0);
-    // 城市智库确认（城市级共享数据）：汇总该城市各项目的 KB_CONFIRMS
-    var cityKbConfirms = allCityKeys.reduce(function(n,k){
+    var workspaceKeys=Object.keys(PROJECTS).filter(function(k){return (PROJECTS[k]||{}).city===city&&((PROJECTS[k]||{}).workspaceId||k)===root;});
+    var totalUps = workspaceKeys.reduce(function(n,k){ return n+((UPLOADS[k]||[]).length); }, 0);
+    var cityKbConfirms = workspaceKeys.reduce(function(n,k){
       var cf = KB_CONFIRMS[k]||{};
       return n + Object.keys(cf).reduce(function(m,ki){return m+Object.keys(cf[ki]).length;},0);
     }, 0);
-    var org = (PROJECTS[keys[0]]||{}).org || '';
-    var header = '<div onclick="toggleOpsCity(' + _authEscape(JSON.stringify(city)) + ')" style="display:flex;align-items:center;gap:12px;padding:16px 20px;background:#eef4ff;border:1.5px solid #d6e4ff;border-radius:14px;cursor:pointer;margin-bottom:' + (isOpen?'14px':'0') + '">' +
+    var binding=typeof opsWorkspace==='function'&&opsWorkspace(city,root);
+    var org=(binding&&(binding.orgName||'地区主工作区')||(PROJECTS[root]||{}).org||PROJECTS[keys[0]].org||'工作区')+' · '+root;
+    var header = '<div onclick="toggleOpsCity(' + _authEscape(JSON.stringify(root)) + ')" style="display:flex;align-items:center;gap:12px;padding:16px 20px;background:#eef4ff;border:1.5px solid #d6e4ff;border-radius:14px;cursor:pointer;margin-bottom:' + (isOpen?'14px':'0') + '">' +
       '<span style="font-size:13px;color:#1a56db;display:inline-block;transform:rotate(' + (isOpen?'90':'0') + 'deg)">&#9654;</span>' +
       '<span style="font-size:16px;font-weight:750;color:#0b183b">' + _authEscape(city) + '</span>' +
       '<span style="font-size:12px;color:#8492a6">' + _authEscape(org) + '</span>' +
       '<span style="margin-left:auto;display:flex;align-items:center;gap:10px">' +
         '<span style="font-size:12px;color:#4a5568">' + keys.length + ' 个项目</span>' +
         (cityKbConfirms>0 ? '<span style="font-size:12px;color:#1d4ed8;font-weight:600"><span data-ops-icon="success"></span> 城市智库已确认 ' + cityKbConfirms + ' 条</span>' : '') +
-        (totalUps>0 ? '<button onclick="event.stopPropagation();opsViewCityUploads(' + _authEscape(JSON.stringify(encodeURIComponent(city))) + ')" style="display:inline-flex;align-items:center;gap:5px;padding:5px 12px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;font-size:12px;color:#1a56db;cursor:pointer;font-weight:600"><span data-ops-icon="attachment"></span> 上传材料 ' + totalUps + ' 份 · 查看</button>' : '<span style="font-size:12px;color:#9aa5b5">暂无材料</span>') +
+        (totalUps>0 ? '<button onclick="event.stopPropagation();opsViewCityUploads(' + _authEscape(JSON.stringify(encodeURIComponent(city))) + ',' + _authEscape(JSON.stringify(root)) + ')" style="display:inline-flex;align-items:center;gap:5px;padding:5px 12px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;font-size:12px;color:#1a56db;cursor:pointer;font-weight:600"><span data-ops-icon="attachment"></span> 上传材料 ' + totalUps + ' 份 · 查看</button>' : '<span style="font-size:12px;color:#9aa5b5">暂无材料</span>') +
         '<span style="padding:3px 10px;background:#1a56db;color:#fff;border-radius:20px;font-size:11px;font-weight:650">' + _authEscape((maxStageProject.demandOrigin==='direct'||(maxStageProject.demandSpec||{}).source==='user_direct')&&maxStage<=4?'已提交需求':stageNameOf(maxStageProject,maxStage)) + '</span>' +
       '</span>' +
     '</div>';
@@ -1860,7 +1885,7 @@ function opsDemandResults(){
     return '<div style="margin-bottom:18px">' + header + body + '</div>';
   }).join('');
 
-  return '<div class="ops-ui-results-meta">'+cityOrder.length+' 个城市 · '+projKeys.length+' 个项目</div>'+groups;
+  return '<div class="ops-ui-results-meta">'+cities.size+' 个城市 · '+projKeys.length+' 个项目</div>'+groups;
 }
 
 function toggleFunnelBlock(k){
@@ -1869,10 +1894,10 @@ function toggleFunnelBlock(k){
   try{ renderOpsV2&&renderOpsV2(); }catch(e){ try{render();}catch(_){} }
 }
 
-/* 折叠/展开某个城市分组 */
-function toggleOpsCity(city){
+/* 按工作区独立折叠与展开。 */
+function toggleOpsCity(root){
   if(window.__opsCityOpen == null) window.__opsCityOpen = Object.create(null);
-  window.__opsCityOpen[city] = (window.__opsCityOpen[city] === false);
+  window.__opsCityOpen[root] = (window.__opsCityOpen[root] === false);
   renderOpsV2();
 }
 
@@ -1897,16 +1922,16 @@ function statCellClickable(label, value, color, onclick){
   '</div>';
 }
 
-/* 查看城市上传材料列表 */
-function opsViewCityUploads(cityEnc){
-  var city = decodeURIComponent(cityEnc);
-  // 汇总该城市下所有项目的上传材料
+/* 查看所选工作区的上传材料。 */
+function opsViewCityUploads(cityEnc,root){
+  var city=decodeURIComponent(cityEnc),entry=opsWorkspace(city,root);
+  if(!root)return;
   var items = [];
   Object.keys(PROJECTS).forEach(function(k){
-    if((PROJECTS[k]||{}).city !== city) return;
+    var p=PROJECTS[k];if(!p||p.city!==city||(p.workspaceId||k)!==root)return;
     (UPLOADS[k]||[]).forEach(function(u){ items.push({proj:k, projTopic:(PROJECTS[k]||{}).topic||'', u:u}); });
   });
-  if(!items.length){ toast('该城市暂无上传材料'); return; }
+  if(!items.length){ toast('该工作区暂无上传材料'); return; }
   var body = '<div style="display:flex;flex-direction:column;gap:10px">' +
     items.map(function(it){
       var u = it.u;
@@ -1918,21 +1943,21 @@ function opsViewCityUploads(cityEnc){
         '</div>' +
         '<div style="flex:1;min-width:0">' +
           '<div style="font-size:13px;font-weight:600;color:#0b183b;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + _authEscape(u.name) + '</div>' +
-          '<div style="font-size:11.5px;color:#8492a6;margin-top:2px">' + (it.projTopic?it.projTopic+' · ':'') + (sizeStr?sizeStr+' · ':'') + dateStr + (u.chunks?' · '+u.chunks+'个知识片段':'') + '</div>' +
+          '<div style="font-size:11.5px;color:#8492a6;margin-top:2px">' + (it.projTopic?_authEscape(it.projTopic)+' · ':'') + (sizeStr?sizeStr+' · ':'') + dateStr + (u.chunks?' · '+u.chunks+'个知识片段':'') + '</div>' +
         '</div>' +
-        '<button data-proj="'+it.proj+'" data-file="'+u.name.replace(/"/g,'&quot;')+'" data-original="'+(u.originalId||'')+'" onclick="opsViewFileChunks(this.dataset.proj,this.dataset.file,this.dataset.original)" style="flex-shrink:0;font-size:11px;color:#1a56db;padding:4px 10px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:6px;cursor:pointer">查看内容</button>' +
-        '<button data-proj="'+it.proj+'" data-file="'+u.name.replace(/"/g,'&quot;')+'" data-original="'+(u.originalId||'')+'" onclick="opsDownloadFile(this.dataset.proj,this.dataset.file,this.dataset.original)" style="flex-shrink:0;margin-left:6px;font-size:11px;color:#166534;padding:4px 10px;background:#f0fdf4;border:1px solid #86efac;border-radius:6px;cursor:pointer">下载</button>' +
+        '<button data-proj="'+_authEscape(it.proj)+'" data-file="'+_authEscape(u.name)+'" data-original="'+_authEscape(u.originalId||'')+'" onclick="opsViewFileChunks(this.dataset.proj,this.dataset.file,this.dataset.original)" style="flex-shrink:0;font-size:11px;color:#1a56db;padding:4px 10px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:6px;cursor:pointer">查看内容</button>' +
+        '<button data-proj="'+_authEscape(it.proj)+'" data-file="'+_authEscape(u.name)+'" data-original="'+_authEscape(u.originalId||'')+'" onclick="opsDownloadFile(this.dataset.proj,this.dataset.file,this.dataset.original)" style="flex-shrink:0;margin-left:6px;font-size:11px;color:#166534;padding:4px 10px;background:#f0fdf4;border:1px solid #86efac;border-radius:6px;cursor:pointer">下载</button>' +
       '</div>';
     }).join('') +
   '</div>';
-  openModal(city + ' 上传材料（'+items.length+'份）', body,
+  openModal(_authEscape(city+' · '+(entry&&entry.orgName||root)) + ' 上传材料（'+items.length+'份）', body,
     '<button class="secondary-button" onclick="closeModal()">关闭</button>');
 }
 
 function opsViewUploads(projKey){
   var ups = UPLOADS[projKey] || [];
   var p = PROJECTS[projKey] || {};
-  if(!ups.length){ toast('该城市暂无上传材料'); return; }
+  if(!ups.length){ toast('该工作区暂无上传材料'); return; }
   var body = '<div style="display:flex;flex-direction:column;gap:10px">' +
     ups.map(function(u, i){
       var sizeStr = u.size ? (u.size>1048576 ? (u.size/1048576).toFixed(1)+'MB' : Math.round(u.size/1024)+'KB') : '';
@@ -2036,9 +2061,16 @@ function opsUsers(){
   var state=OPS_UI.users,cities=Object.create(null);Object.keys(USER_PROFILES||{}).forEach(function(user){var city=USER_PROFILES[user]&&USER_PROFILES[user].city;if(city)cities[city]=true;});
   return '<div class="ops-ui-page">'+opsPageHead('注册用户','查找政府端联系人及其所属工作区。详细联系资料集中在详情中查看。')+'<div class="ops-ui-toolbar"><label class="ops-ui-search">搜索用户<input id="opsUserSearch" value="'+_authEscape(state.query)+'" placeholder="搜索账号 / 姓名 / 单位 / 手机 / 微信" oninput="opsFilterChange(\'users\',\'query\',this.value)"></label><label class="ops-ui-filter">城市<select id="opsUserCity" onchange="opsFilterChange(\'users\',\'city\',this.value)"><option value="">全部城市</option>'+Object.keys(cities).sort().map(function(city){return '<option value="'+_authEscape(city)+'"'+(state.city===city?' selected':'')+'>'+_authEscape(city)+'</option>';}).join('')+'</select></label></div><div id="opsUserResults">'+opsUserResults()+'</div></div>';
 }
+function opsUserWorkspaces(profile){
+  var keys=Array.isArray(profile.projectKeys)?profile.projectKeys:profile.projKey?[profile.projKey]:[];
+  return keys.map(function(key){
+    var org=opsOrgWorkspace(key),p=PROJECTS[key]||{};
+    return org?opsWorkspaceLabel(org):(p.city?p.city+' · ':'')+String(key);
+  });
+}
 function opsUserResults(){
   var state=OPS_UI.users,q=state.query.trim().toLowerCase(),all=Object.keys(USER_PROFILES||{});
-  var keys=all.filter(function(user){var p=USER_PROFILES[user]||{};return (!state.city||p.city===state.city)&&(!q||[user,p.name,p.city,p.org,p.phone,p.wechat,p.dept,p.title].join(' ').toLowerCase().indexOf(q)>=0);}).sort(function(a,b){return (USER_PROFILES[b].ts||0)-(USER_PROFILES[a].ts||0);});
+  var keys=all.filter(function(user){var p=USER_PROFILES[user]||{};return (!state.city||p.city===state.city)&&(!q||[user,p.name,p.city,p.org,p.phone,p.wechat,p.dept,p.title,opsUserWorkspaces(p).join(' ')].join(' ').toLowerCase().indexOf(q)>=0);}).sort(function(a,b){return (USER_PROFILES[b].ts||0)-(USER_PROFILES[a].ts||0);});
   var meta='<div class="ops-ui-results-meta">显示 '+keys.length+' / '+all.length+' 位注册用户</div>';
   if(!keys.length)return meta+opsEmpty(all.length?'未找到匹配的用户':'暂无注册用户',all.length?'尝试其他关键词或清除城市筛选。':'用户使用邀请码完成注册后，会显示在这里。');
   var rows=keys.map(function(user){var p=USER_PROFILES[user]||{};return '<tr><td><div class="ops-ui-cell-title">'+_authEscape(p.name||user)+'</div><div class="ops-ui-cell-meta">@'+_authEscape(user)+'</div></td><td>'+_authEscape(p.city||'—')+'</td><td><div class="ops-ui-cell-title">'+_authEscape(p.org||'—')+'</div><div class="ops-ui-cell-meta">'+_authEscape([p.dept,p.title].filter(Boolean).join(' · ')||'—')+'</div></td><td><div>'+_authEscape(p.phone||'—')+'</div><div class="ops-ui-cell-meta">微信 '+_authEscape(p.wechat||'—')+'</div></td><td>'+opsDate(p.ts)+'</td><td><button class="ops-ui-button" onclick="'+opsHandler('opsViewUser',user)+'">查看详情</button></td></tr>';}).join('');
@@ -2047,37 +2079,35 @@ function opsUserResults(){
 function opsViewUser(user){
   var profile=USER_PROFILES[user];if(!profile)return;
   var fields=[['账号',user],['姓名',profile.name],['城市',profile.city],['手机',profile.phone],['微信',profile.wechat],['所在单位',profile.org],['部门',profile.dept],['职务',profile.title],['注册时间',opsDate(profile.ts)]];
-  var keys=Array.isArray(profile.projectKeys)?profile.projectKeys.slice():profile.projKey?[profile.projKey]:[];
-  if(profile.projKey&&keys.indexOf(profile.projKey)<0)keys.unshift(profile.projKey);
-  var workspaces=keys.map(function(key){var p=PROJECTS[key]||{};return (p.city?p.city+' · ':'')+String(key);}).join('\n');
+  var workspaces=opsUserWorkspaces(profile).join('\n');
   fields.push(['所属工作区',workspaces||'—']);
   var body='<div class="ops-ui-detail-grid">'+fields.map(function(field){return '<div class="ops-ui-detail-item"><div class="ops-ui-detail-label">'+field[0]+'</div><div style="white-space:pre-wrap;overflow-wrap:anywhere">'+_authEscape(field[1]||'—')+'</div></div>';}).join('')+'</div>';
   openModal('用户详情 · '+_authEscape(profile.name||user),body,'<button class="ghost-button" onclick="closeModal()">关闭</button>');
 }
 
-/* 一个地区只登记一个主工作区；同一码多人加入，不从历史项目推断归属。 */
+/* 同一城市可以开通多个独立机构。已有机构始终按其工作区编号取码。 */
 function opsInvitations(){
   var state=OPS_UI.invitations;
-  return '<div class="ops-ui-page">'+opsPageHead('地区与邀请码','同一地区共用一个主工作区和当前邀请码。首位加入者为主账号，后续为成员；月度更新可单独启用或停用，启用后每月 1 日 09:00（北京时间）执行。','<button class="ops-ui-button is-primary" onclick="openInviteCodeModal()">＋ 设置地区 / 获取邀请码</button>')+'<div class="ops-ui-toolbar"><label class="ops-ui-search">搜索邀请码<input id="opsInviteSearch" value="'+_authEscape(state.query)+'" placeholder="搜索邀请码 / 地区 / 工作区 / 主账号 / 分发邮箱" oninput="opsFilterChange(\'invitations\',\'query\',this.value)"></label><label class="ops-ui-filter">有效状态<select id="opsInviteStatus" onchange="opsFilterChange(\'invitations\',\'status\',this.value)">'+[['all','全部状态'],['active','生效中'],['revoked','已作废']].map(function(item){return '<option value="'+item[0]+'"'+(state.status===item[0]?' selected':'')+'>'+item[1]+'</option>';}).join('')+'</select></label><label class="ops-ui-filter">分发状态<select id="opsInviteDistribution" onchange="opsFilterChange(\'invitations\',\'distribution\',this.value)">'+[['all','全部分发状态'],['pending','未分发'],['distributed','已分发']].map(function(item){return '<option value="'+item[0]+'"'+(state.distribution===item[0]?' selected':'')+'>'+item[1]+'</option>';}).join('')+'</select></label></div><div id="opsInviteResults">'+opsInviteResults()+'</div></div>';
+  return '<div class="ops-ui-page">'+opsPageHead('地区与邀请码','同城不同机构各自开通工作区。首位加入者为主账号，后续为成员。月度更新按工作区设置，启用后每月 1 日 09:00（北京时间）执行。','<button class="ops-ui-button" onclick="openInviteCodeModal(true)">已有机构取码</button><button class="ops-ui-button is-primary" onclick="openInviteCodeModal()">＋ 开通新机构</button>')+'<div class="ops-ui-toolbar"><label class="ops-ui-search">搜索邀请码<input id="opsInviteSearch" value="'+_authEscape(state.query)+'" placeholder="搜索邀请码 / 地区 / 机构 / 主账号 / 分发邮箱" oninput="opsFilterChange(\'invitations\',\'query\',this.value)"></label><label class="ops-ui-filter">有效状态<select id="opsInviteStatus" onchange="opsFilterChange(\'invitations\',\'status\',this.value)">'+[['all','全部状态'],['active','生效中'],['revoked','已作废']].map(function(item){return '<option value="'+item[0]+'"'+(state.status===item[0]?' selected':'')+'>'+item[1]+'</option>';}).join('')+'</select></label><label class="ops-ui-filter">分发状态<select id="opsInviteDistribution" onchange="opsFilterChange(\'invitations\',\'distribution\',this.value)">'+[['all','全部分发状态'],['pending','未分发'],['distributed','已分发']].map(function(item){return '<option value="'+item[0]+'"'+(state.distribution===item[0]?' selected':'')+'>'+item[1]+'</option>';}).join('')+'</select></label></div><div id="opsInviteResults">'+opsInviteResults()+'</div></div>';
 }
 function opsInviteResults(){
   var all=Object.keys(INVITE_CODES||{}).filter(function(code){return /^[A-Z0-9_-]{1,64}$/.test(code);});
   var state=OPS_UI.invitations,q=state.query.trim().toLowerCase();
-  var codes=all.filter(function(code){var inv=INVITE_CODES[code],workspace=opsCityWorkspace(inv.city);return (state.status==='all'||(state.status==='active'?!inv.revoked:!!inv.revoked))&&(state.distribution==='all'||(state.distribution==='distributed'?!!inv.distributed:!inv.distributed))&&(!q||[code,inv.city,inv.projKey,inv.distributedEmail,workspace&&workspace.province,workspace&&workspace.ownerUser].join(' ').toLowerCase().indexOf(q)>=0);}).sort(function(a,b){return (INVITE_CODES[b].createdAt||0)-(INVITE_CODES[a].createdAt||0);});
+  var codes=all.filter(function(code){var inv=INVITE_CODES[code],workspace=opsWorkspace(inv.city,inv.projKey);return (state.status==='all'||(state.status==='active'?!inv.revoked:!!inv.revoked))&&(state.distribution==='all'||(state.distribution==='distributed'?!!inv.distributed:!inv.distributed))&&(!q||[code,inv.city,inv.projKey,inv.distributedEmail,workspace&&workspace.province,workspace&&workspace.orgName,workspace&&workspace.ownerUser].join(' ').toLowerCase().indexOf(q)>=0);}).sort(function(a,b){return (INVITE_CODES[b].createdAt||0)-(INVITE_CODES[a].createdAt||0);});
   var active=all.filter(function(code){return !INVITE_CODES[code].revoked;}).length;
   var unissued=all.filter(function(code){return !INVITE_CODES[code].revoked&&!INVITE_CODES[code].distributed;}).length;
   var meta='<div class="ops-ui-results-meta">显示 '+codes.length+' / '+all.length+' 个邀请码 <span>生效 '+active+' · 待分发 '+unissued+'</span></div>';
-  if(!codes.length)return meta+opsEmpty(all.length?'未找到匹配的邀请码':'还没有地区工作区',all.length?'尝试其他关键词或调整状态筛选。':'点击「设置地区 / 获取邀请码」，建立地区主工作区。');
+  if(!codes.length)return meta+opsEmpty(all.length?'未找到匹配的邀请码':'还没有地区工作区',all.length?'尝试其他关键词或调整状态筛选。':'点击「开通新机构」建立独立工作区。');
   var rows=codes.map(function(code){
-    var inv=INVITE_CODES[code],workspace=opsCityWorkspace(inv.city),primary=!!workspace&&workspace.projectKey===inv.projKey&&workspace.inviteCode===code;
+    var inv=INVITE_CODES[code],workspace=opsWorkspace(inv.city,inv.projKey),primary=!!workspace&&workspace.projectKey===inv.projKey&&workspace.inviteCode===code;
     var owner=primary&&workspace.ownerUser,profile=owner&&USER_PROFILES[owner],members=primary?opsWorkspaceMembers(workspace.projectKey).length:(Array.isArray(inv.usedBy)?new Set(inv.usedBy).size:0);
-    var ownerText=primary?(owner?(profile&&profile.name?profile.name+' · @'+owner:'@'+owner):'待首位成员注册'):'未归入地区主工作区';
+    var ownerText=primary?(owner?(profile&&profile.name?profile.name+' · @'+owner:'@'+owner):'待首位成员注册'):'历史使用记录';
     var copy='<button class="ops-ui-button ic-copy" data-code="'+code+'" onclick="copyInviteCode(this)" title="复制邀请码 '+code+'">复制</button>';
     var actions=inv.revoked?'<span class="ops-ui-muted">已停用</span>':'<button class="ops-ui-button" onclick="openMarkDistributedModal(\''+code+'\')">'+(inv.distributed?'修改分发':'标记分发')+'</button><button class="ops-ui-button is-danger" onclick="revokeInviteCode(\''+code+'\')">作废</button>';
     return '<tr><td class="ops-ui-invite-identity"><div class="ic-code-cell"><code class="ic-code">'+code+'</code>'+copy+'</div><div class="ops-ui-invite-status"><span class="ops-ui-badge '+(inv.revoked?'is-danger':'is-on')+'">'+(inv.revoked?'已作废':'生效中')+'</span></div><div class="ops-ui-cell-meta ic-time">创建于 '+opsDate(inv.createdAt)+'</div></td>'+
-      '<td class="ops-ui-invite-workspace"><div class="ops-ui-cell-title">'+_authEscape(inv.city||'—')+'</div><div class="ops-ui-cell-meta">'+_authEscape(primary?'地区主工作区':'历史邀请码')+' · '+_authEscape(inv.projKey||'—')+'</div>'+(primary&&workspace.province?'<div class="ops-ui-cell-meta">'+_authEscape(workspace.province)+'</div>':'')+'</td>'+
+      '<td class="ops-ui-invite-workspace"><div class="ops-ui-cell-title">'+_authEscape((inv.city||'—')+(workspace&&workspace.orgName?' · '+workspace.orgName:''))+'</div><div class="ops-ui-cell-meta">'+_authEscape(primary?(workspace.orgName?'机构工作区':'地区主工作区'):'历史邀请码')+' · '+_authEscape(inv.projKey||'—')+'</div>'+(primary&&workspace.province?'<div class="ops-ui-cell-meta">'+_authEscape(workspace.province)+'</div>':'')+'</td>'+
       '<td class="ops-ui-invite-members"><div>'+_authEscape(ownerText)+'</div><div class="ops-ui-cell-meta">'+members+' 位'+(primary?'成员（含主账号）':'历史使用者')+'</div></td>'+
-      '<td class="ops-ui-invite-monthly">'+(primary?opsMonthlyCell(inv.city):'<span class="ops-ui-muted">不参与月度更新</span>')+'</td>'+
+      '<td class="ops-ui-invite-monthly">'+(primary?opsMonthlyCell(inv.city,inv.projKey):'<span class="ops-ui-muted">不参与月度更新</span>')+'</td>'+
       '<td class="ops-ui-invite-distribution"><span class="ops-ui-badge '+(inv.distributed?'is-on':'is-muted')+'">'+(inv.distributed?'已分发':'未分发')+'</span>'+(inv.distributed?'<div class="ops-ui-cell-meta">'+_authEscape(inv.distributedEmail||'未记录邮箱')+'</div>':'')+'</td>'+
       '<td class="ops-ui-invite-actions"><div class="ops-ui-row-actions">'+actions+'</div></td></tr>';
   }).join('');
@@ -2112,7 +2142,9 @@ function _copyFallback(text, onOk){
 }
 function openMarkDistributedModal(code){
   var inv=INVITE_CODES[code]; if(!inv) return;
+  var entry=opsWorkspace(inv.city,inv.projKey);
   openModal('标记邀请码分发（'+code+'）',
+    '<p>'+_authEscape(entry&&entry.orgName?opsWorkspaceLabel(entry):(inv.city||'')+' · '+(inv.projKey||''))+'</p>'+
     '<label style="display:grid;gap:6px;font-size:13px;color:#52637a">已分发邮箱<input id="distEmailInput" type="text" value="'+_authEscape(inv.distributedEmail||'')+'" placeholder="对方邮箱，方便核对是谁在用" style="min-height:40px;padding:8px 12px;border:1px solid #d8e0ed;border-radius:8px;outline:0;font-size:14px"></label>'+
     '<p style="margin:10px 0 0;font-size:12px;color:#8492a6">标记为已分发后，本码在列表里会显示分发邮箱，方便核对"发给了谁、有没有重复发"。</p>',
     '<button class="ghost-button" onclick="closeModal()">取消</button>'+
@@ -2126,12 +2158,25 @@ function _saveAdminInvite(payload){
   _saveAdminInvite._pending=_authJson('/api/admin/invites',payload).then(function(data){
     if(saveEpoch!==_authEpoch)throw new Error('会话已变化，请重新登录');
     var invite=data.invite,code=invite&&invite.code||payload.code;
-    if(!code||(payload.action==='create'&&!invite))throw new Error('保存响应不完整，请刷新后检查');
-    INVITE_CODES[code]=Object.assign({},INVITE_CODES[code]||{},invite||{},payload.action==='distribution'?{distributed:payload.distributed,distributedEmail:payload.distributedEmail}:{},payload.action==='revoke'?{revoked:true}:{});
-    if(data.project){var key=INVITE_CODES[code].projKey||data.project.id;if(key)PROJECTS[key]=data.project;}
-    if(data.cityWorkspace&&typeof data.cityWorkspace==='object'){if(typeof CITY_WORKSPACES==='undefined')window.CITY_WORKSPACES={};var city=INVITE_CODES[code].city||payload.city;if(city)CITY_WORKSPACES[city]=data.cityWorkspace;}
-    if(payload.action==='create'&&opsTab==='rag')ragCity=INVITE_CODES[code].projKey||ragCity;
-    closeModal();render();toast(payload.action==='create'?(data.reused?'已复用地区主工作区，当前邀请码已就绪':'地区主工作区和邀请码已就绪'):payload.action==='revoke'?'邀请码已作废':'分发标记已保存');return true;
+    if(!code||!invite||payload.code&&code!==payload.code)throw new Error('保存响应不完整，请刷新后检查');
+    var saved=data.cityWorkspace,key=invite.projKey;
+    if(payload.action==='create'){
+      var prior=opsWorkspace(payload.city,key);
+      if(!saved||!key||saved.projectKey!==key||saved.inviteCode!==code||invite.city!==payload.city||
+          !data.project||data.project.city!==payload.city||data.project.workspaceId!==key||
+          saved.orgName&&saved.city!==payload.city||saved.province&&payload.province&&saved.province!==payload.province||
+          (payload.projectKey?(payload.projectKey!==key||!prior||prior.orgName!==saved.orgName):
+            (!payload.orgName||saved.orgName!==payload.orgName||saved.creationId&&saved.creationId!==payload.creationId||
+              prior&&prior.orgName!==saved.orgName))){
+        throw new Error('返回的工作区与所选机构不一致，请刷新后检查');
+      }
+      opsSaveWorkspace(payload.city,saved);
+      // 取码不应覆盖现有项目或本页未同步的材料。
+      if(!PROJECTS[key])PROJECTS[key]=data.project;
+      if(opsTab==='rag'){ragCity=key;ragHits=null;ragTopic=0;}
+    }
+    INVITE_CODES[code]=Object.assign({},INVITE_CODES[code]||{},invite,payload.action==='distribution'?{distributed:payload.distributed,distributedEmail:payload.distributedEmail}:{},payload.action==='revoke'?{revoked:true}:{});
+    closeModal();render();toast(payload.action==='create'?('「'+(saved.orgName||payload.city)+'」邀请码为 '+code):payload.action==='revoke'?'邀请码已作废':'分发标记已保存');return true;
   }).catch(function(error){toast(error.message||'保存失败，请重试');return false;}).then(function(result){_saveAdminInvite._pending=null;return result;});
   return _saveAdminInvite._pending;
 }
@@ -2141,30 +2186,44 @@ function doMarkDistributed(code){
   return _saveAdminInvite({action:'distribution',code:code,distributed:true,distributedEmail:email});
 }
 function clearInviteDistributed(code){return _saveAdminInvite({action:'distribution',code:code,distributed:false,distributedEmail:''});}
-function openInviteCodeModal(){
-  openModal('设置地区 / 获取邀请码',
-    '<label style="display:grid;gap:6px;font-size:13px;color:#52637a">省级地区<input id="invProvinceInput" type="text" placeholder="如 湖北省；直辖市填上海市" style="min-height:40px;padding:8px 12px;border:1px solid #d8e0ed;border-radius:8px;font-size:14px"></label>'+
-    '<label style="display:grid;gap:6px;font-size:13px;color:#52637a;margin-top:10px">城市 / 区县<input id="invCityInput" type="text" placeholder="如 随州市 / 闵行区" oninput="updateInviteMonthlyOption()" style="min-height:40px;padding:8px 12px;border:1px solid #d8e0ed;border-radius:8px;font-size:14px"></label>'+
-    '<label style="display:grid;gap:6px;font-size:13px;color:#52637a;margin-top:10px">新地区月度报告更新<select id="invMonthlyEnabled" style="min-height:40px;padding:8px 12px;border:1px solid #d8e0ed;border-radius:8px;font-size:14px"><option value="false">仅本次，不开启月度更新</option><option value="true">每月 1 日 09:00 自动更新（北京时间）</option></select></label><p id="invMonthlyHint" style="margin:8px 0 0;font-size:12px;color:#8492a6">此选项仅用于新地区；已有地区保留原计划，可在月度更新栏单独修改。</p>'+
-    '<label style="display:grid;gap:6px;font-size:13px;color:#52637a;margin-top:10px">分发邮箱（选填）<input id="invEmailInput" type="text" placeholder="对方邮箱，方便日后核对" style="min-height:40px;padding:8px 12px;border:1px solid #d8e0ed;border-radius:8px;font-size:14px"></label>'+
-    '<p style="margin:10px 0 0;font-size:12px;color:#8492a6">同一地区再次获取时复用现有主工作区和邀请码；已作废的码可换新，工作区不变。同一码可供多人加入，首位为主账号，后续为成员。</p>',
-    '<button class="ghost-button" onclick="closeModal()">取消</button><button class="primary-button" onclick="doGenerateInviteCode()">获取邀请码</button>');
-}
-function updateInviteMonthlyOption(){
-  var city=document.getElementById('invCityInput'),select=document.getElementById('invMonthlyEnabled'),hint=document.getElementById('invMonthlyHint');
-  if(!select)return;
-  var workspace=city&&opsCityWorkspace(city.value.trim());select.disabled=!!workspace;
-  if(hint)hint.textContent=workspace?'已有地区的月度更新'+(workspace.monthlyEnabled?'已启用':'已停用')+'，获取邀请码不改变原计划。请在月度更新栏单独修改。':'此选项仅用于新地区；已有地区保留原计划，可在月度更新栏单独修改。';
+function openInviteCodeModal(existing){
+  var style='style="min-height:40px;width:100%;padding:8px 12px;border:1px solid #d8e0ed;border-radius:8px;font-size:14px"';
+  function field(label,html){return '<label style="display:grid;gap:6px;font-size:13px;color:#52637a;margin-top:10px">'+label+html+'</label>';}
+  var options=opsWorkspaceOptions();
+  if(existing&&!options){toast('还没有已开通的工作区，请先开通新机构');return;}
+  var fields=existing?
+    field('已有机构','<select id="invWorkspaceInput" '+style+'><option value="">请选择工作区</option>'+options+'</select>')+
+    '<p>沿用当前邀请码。原码已作废时会生成新码，成员、资料和月度更新计划保持不变。</p>':
+    field('省级地区','<input id="invProvinceInput" maxlength="128" placeholder="如 浙江省" '+style+'>')+
+    field('城市 / 区县','<input id="invCityInput" maxlength="128" placeholder="如 湖州市" '+style+'>')+
+    field('机构名称','<input id="invOrgInput" maxlength="128" placeholder="请填写购买服务的园区或机构全称" '+style+'>')+
+    field('月度报告更新','<select id="invMonthlyEnabled" '+style+'><option value="false">暂不开启月度更新</option><option value="true">每月 1 日 09:00 自动更新（北京时间）</option></select>')+
+    field('分发邮箱（选填）','<input id="invEmailInput" type="email" placeholder="仅记录分发对象" '+style+'>')+
+    '<p>新机构将获得独立工作区和邀请码。同一码可供多人加入，首位为主账号，后续为成员。</p>';
+  openModal(existing?'已有机构取码':'开通新机构',fields,
+    '<button class="ghost-button" onclick="closeModal()">取消</button><button class="primary-button" onclick="doGenerateInviteCode()">'+(existing?'获取邀请码':'开通并获取邀请码')+'</button>');
 }
 function doGenerateInviteCode(){
-  var provinceEl=document.getElementById('invProvinceInput'),province=(provinceEl&&provinceEl.value||'').trim();
-  if(!province){toast('请输入省级地区');if(provinceEl)provinceEl.focus();return;}
-  var el=document.getElementById('invCityInput'),city=(el&&el.value||'').trim();
-  if(!city){toast('请输入目标城市');if(el)el.focus();return;}
-  var emailEl=document.getElementById('invEmailInput');
-  var payload={action:'create',province:province,city:city,distributedEmail:(emailEl&&emailEl.value||'').trim()},monthly=document.getElementById('invMonthlyEnabled');
-  if(monthly&&!opsCityWorkspace(city))payload.monthlyEnabled=monthly.value==='true';
-  return _saveAdminInvite(payload);
+  var selected=document.getElementById('invWorkspaceInput');
+  if(selected){
+    var workspace=opsWorkspaceList().find(function(w){return w.projectKey===selected.value;});
+    if(!workspace){toast('请选择已有机构的工作区');return;}
+    return _saveAdminInvite({action:'create',projectKey:workspace.projectKey,province:workspace.province||'',city:workspace.city});
+  }
+  function value(id){var el=document.getElementById(id);return (el&&el.value||'').trim();}
+  var province=value('invProvinceInput'),city=value('invCityInput'),orgName=value('invOrgInput');
+  if(!province){toast('请输入省级地区');return;}
+  if(!city){toast('请输入目标城市');return;}
+  if(!orgName){toast('请输入机构名称');return;}
+  // 每次开通独立编号。网络中断时保留在当前表单，重试不会再开一个工作区。
+  var field=document.getElementById('invOrgInput'),identity=JSON.stringify([province,city,orgName]);
+  if(field._creationIdentity!==identity){
+    var bytes=window.crypto.getRandomValues(new Uint8Array(16));
+    field._creationId=Array.from(bytes,function(b){return b.toString(16).padStart(2,'0');}).join('');
+    field._creationIdentity=identity;
+  }
+  return _saveAdminInvite({action:'create',province:province,city:city,orgName:orgName,creationId:field._creationId,
+    distributedEmail:value('invEmailInput'),monthlyEnabled:value('invMonthlyEnabled')==='true'});
 }
 function revokeInviteCode(code){if(INVITE_CODES[code])return _saveAdminInvite({action:'revoke',code:code});}
 
@@ -3215,7 +3274,7 @@ cpChartsSection=function(prof){
 function ragBaseOpenCategory(key,index){
   if(!AUTH||AUTH.scope!=='admin'){toast('请先登录管理端');return;}
   if(typeof ragProjKey==='function'&&ragProjKey()!==key){toast('当前城市已切换，请重新选择分类');return;}
-  var project=PROJECTS[key],base=project&&getCityBasePackage(project.city);
+  var project=PROJECTS[key],base=project&&getCityBasePackage(project.city,key);
   var category=Array.isArray(base)&&Number.isInteger(index)&&base[index];
   if(!category){toast('该分类已更新，请刷新后重新打开');return;}
   var rows=Array.isArray(category.known)?category.known:[];

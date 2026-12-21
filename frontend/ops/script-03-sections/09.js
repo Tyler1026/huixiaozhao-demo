@@ -257,10 +257,10 @@ function createProject(){
 
 /* 根据城市名生成城市智库四大主题的核心结论（公开信息初判） */
 function generateKbConclusions(city){
-  // 【2026-09-29】彻底删除demo假文本，改为从 CITY_BASE_PACKAGES 全局指针表动态
-  // 读取真实城市包内容（14-Agent流水线首轮产出，nature==='base' 的条目）。
+  // 只从当前工作区读取已发布的基础资料。
   // 无基础包时返回真正的空 known:[]，不再用占位假文本填充（同步政府端 08.js）。
-  var base=getCityBasePackage(city);
+  var key=typeof cur!=='undefined'&&cur&&PROJECTS[cur]&&PROJECTS[cur].city===city?cur:null;
+  var base=getCityBasePackage(city,key);
   var byTitle={};
   if(base){ base.forEach(function(topic){ byTitle[topic.t]=topic; }); }
   function pick(title){

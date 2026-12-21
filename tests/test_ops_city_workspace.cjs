@@ -30,7 +30,7 @@ async function boot() {
     createElement: () => ({style: {}, classList: {add() {}, remove() {}}, appendChild() {}, setAttribute() {}}),
   };
   const ctx = {
-    console: {log() {}, warn() {}}, Date, Math, Promise, JSON, AbortController, TextEncoder, TextDecoder, URL, Uint8Array, Blob,
+    crypto: require('node:crypto').webcrypto, console: {log() {}, warn() {}}, Date, Math, Promise, JSON, AbortController, TextEncoder, TextDecoder, URL, Uint8Array, Blob,
     location: {origin: 'http://localhost', search: '', href: 'http://localhost/ops'}, navigator: {}, performance: {now: () => Date.now()},
     localStorage: {getItem: key => storage.get(key) || null, setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key)},
     document, setInterval(fn, ms) {intervals.push({fn, ms}); return intervals.length;},
@@ -51,7 +51,7 @@ async function boot() {
   function admin() {
     ctx.AUTH = {user: 'admin', scope: 'admin', projectKeys: [], projKey: null};
     ctx._authState = 'ready'; ctx._opsDataReady = true;
-    ctx.PROJECTS = {}; ctx.USER_PROFILES = {}; ctx.INVITE_CODES = {}; ctx.REPORT_REQUESTS = []; ctx.CITY_WORKSPACES = {};
+    ctx.PROJECTS = {}; ctx.USER_PROFILES = {}; ctx.INVITE_CODES = {}; ctx.REPORT_REQUESTS = []; ctx.CITY_WORKSPACES = {}; ctx.ORG_WORKSPACES = {};
   }
   return {ctx, nodes, root, document, storage, calls, intervals, timeouts, modals, input, admin};
 }
@@ -159,53 +159,62 @@ test('empty canonical registry produces useful empty states without fabricating 
   assert.equal(h.ctx.opsCityWorkspace('__proto__').projectKey, 'main');
 });
 
-test('province is required and successful/reused saves trust the exact server workspace without creating duplicates', async () => {
-  const h = await boot(); h.admin(); h.ctx.toast = () => {};
-  h.input('invCityInput', '闵行区'); h.input('invProvinceInput', ''); h.input('invEmailInput', '');
-  let requests = [];
-  h.ctx.fetch = async (url, options) => {
-    requests.push({url, body: JSON.parse(options.body)});
-    return response(200, {ok: true, reused: requests.length > 1, invite: {code: 'CURRENT', city: '闵行区', projKey: 'main'},
-      project: {id: 'main', city: '闵行区', workspaceId: 'main', kb: []},
-      cityWorkspace: {projectKey: 'main', inviteCode: 'CURRENT', ownerUser: null, monthlyEnabled: true, nextReportAt: 123}});
+function seedOrg(h, key='park', name='独立产业园') {
+  const city='闵行区',province='上海市',code='NEW_'+key.toUpperCase();
+  const entry=h.ctx.ORG_WORKSPACES[key]={city, province, projectKey:key, orgName:name, inviteCode:code, ownerUser:'lead-'+key, monthlyEnabled:false, nextReportAt:0};
+  h.ctx.PROJECTS[key]={id:key,city,workspaceId:key,org:name,kb:[]};
+  h.ctx.INVITE_CODES[code]={code,city,projKey:key,usedBy:['lead-'+key]};
+  h.ctx.USER_PROFILES['lead-'+key]={name:name+'负责人',projectKeys:[key],projKey:key};
+  return entry;
+}
+
+test('new institution requires province, city and organization; retries reuse an ID and keep existing roots unchanged', async () => {
+  const h=await boot(); h.admin(); const original=seedCity(h); h.ctx.toast=()=>{};
+  h.ctx.openInviteCodeModal();
+  assert.match(h.modals.at(-1).body,/invOrgInput/);assert.match(h.modals.at(-1).body,/invMonthlyEnabled/);
+  h.input('invCityInput','闵行区');h.input('invProvinceInput','');h.input('invOrgInput','');h.input('invEmailInput','');
+  h.input('invMonthlyEnabled','true');
+  const requests=[];
+  h.ctx.fetch=async(url,options)=>{
+    assert.equal(url,'/api/admin/invites');
+    const body=JSON.parse(options.body);requests.push(body);
+    return response(200,{ok:true,reused:requests.length>1,invite:{code:'PARK',city:'闵行区',projKey:'park'},
+      project:{id:'park',city:'闵行区',workspaceId:'park',kb:[]},
+      cityWorkspace:{city:'闵行区',orgName:'新园区',projectKey:'park',inviteCode:'PARK',creationId:body.creationId,monthlyEnabled:true,nextReportAt:123}});
   };
-  const before = h.calls.length;
-  await h.ctx.doGenerateInviteCode(); assert.equal(requests.length, 0); assert.equal(h.calls.length, before);
-  h.nodes.invProvinceInput.value = '上海市';
-  await h.ctx.doGenerateInviteCode(); await h.ctx.doGenerateInviteCode();
-  assert.deepEqual(requests[0].body, {action: 'create', province: '上海市', city: '闵行区', distributedEmail: ''});
-  assert.equal(requests[0].url, '/api/admin/invites');
-  assert.deepEqual(Object.keys(h.ctx.PROJECTS), ['main']); assert.deepEqual(Object.keys(h.ctx.INVITE_CODES), ['CURRENT']);
-  assert.equal(h.ctx.CITY_WORKSPACES['闵行区'].projectKey, 'main');
+  await h.ctx.doGenerateInviteCode();assert.equal(requests.length,0);
+  h.nodes.invProvinceInput.value='上海市';await h.ctx.doGenerateInviteCode();assert.equal(requests.length,0);
+  h.nodes.invOrgInput.value='新园区';await h.ctx.doGenerateInviteCode();await h.ctx.doGenerateInviteCode();
+  const creationId=requests[0].creationId;
+  assert.match(creationId,/^[a-zA-Z0-9_-]{8,96}$/);
+  assert.deepEqual(requests[0],{action:'create',province:'上海市',city:'闵行区',orgName:'新园区',creationId,monthlyEnabled:true,distributedEmail:''});
+  assert.deepEqual(requests[1],requests[0]);
+  assert.equal(h.ctx.CITY_WORKSPACES['闵行区'],original);assert.equal(h.ctx.ORG_WORKSPACES.park.inviteCode,'PARK');
+  assert.equal(h.ctx.INVITE_CODES.CURRENT.projKey,'main');
+  assert.deepEqual(Object.keys(h.ctx.ORG_WORKSPACES),['park']);
+  assert.equal(h.ctx.PROJECTS.park.kb.length,0);
 });
 
-test('new-city form sends explicit monthly choice and preserves existing workspace plans', async () => {
-  const h = await boot(); h.admin(); h.ctx.toast = () => {};
-  h.ctx.openInviteCodeModal();
-  assert.match(h.modals.at(-1).body, /id="invMonthlyEnabled"/);
-  assert.match(h.modals.at(-1).body, /option value="false">仅本次/);
-  assert.match(h.modals.at(-1).body, /已有地区保留原计划/);
-  h.input('invProvinceInput', '湖北省'); h.input('invCityInput', '随州市'); h.input('invEmailInput', '');
-  const choice = h.input('invMonthlyEnabled', 'false', {tagName: 'SELECT'});
-  const hint = h.input('invMonthlyHint');
-  let payload;
-  h.ctx.fetch = async (url, options) => {
-    payload = JSON.parse(options.body);
-    return response(200, {ok: true, invite: {code: 'NEW', city: '随州市', projKey: 'suizhou'},
-      project: {id: 'suizhou', city: '随州市', workspaceId: 'suizhou'},
-      cityWorkspace: {projectKey: 'suizhou', inviteCode: 'NEW', monthlyEnabled: false, nextReportAt: 0}});
+test('existing institutions use explicit keys even in the same city, preserving schedules and local materials', async () => {
+  const h=await boot();h.admin();const original=seedCity(h),park=seedOrg(h),other=seedOrg(h,'next','另一园区');h.ctx.toast=()=>{};
+  h.ctx.openInviteCodeModal(true);
+  assert.match(h.modals.at(-1).body,/闵行区 · 独立产业园 · park/);assert.match(h.modals.at(-1).body,/地区主工作区 · main/);
+  assert.doesNotMatch(h.modals.at(-1).body,/invMonthlyEnabled|invOrgInput/);
+  const choice=h.input('invWorkspaceInput','');const requests=[];
+  const local=h.ctx.PROJECTS.park;
+  h.ctx.fetch=async(url,options)=>{
+    const body=JSON.parse(options.body);requests.push(body);
+    const key=body.projectKey,entry=key==='park'?park:original;
+    return response(200,{ok:true,reused:true,invite:{code:entry.inviteCode,city:'闵行区',projKey:key},project:{id:key,city:'闵行区',workspaceId:key},cityWorkspace:{...entry}});
   };
-  await h.ctx.doGenerateInviteCode();
-  assert.equal(payload.monthlyEnabled, false);
-  choice.value = 'true'; h.ctx.updateInviteMonthlyOption();
-  assert.equal(choice.disabled, true); assert.match(hint.textContent, /已停用/);
-  await h.ctx.doGenerateInviteCode();
-  assert.equal(Object.hasOwn(payload, 'monthlyEnabled'), false);
-  assert.equal(h.ctx.CITY_WORKSPACES['随州市'].monthlyEnabled, false);
-  h.nodes.invCityInput.value = '另一个市'; h.ctx.updateInviteMonthlyOption();
-  assert.equal(choice.disabled, false);
-  h.ctx._saveAdminInvite = async value => {payload = value; return true;};
-  await h.ctx.doGenerateInviteCode(); assert.equal(payload.monthlyEnabled, true);
+  await h.ctx.doGenerateInviteCode();assert.equal(requests.length,0);
+  choice.value='park';await h.ctx.doGenerateInviteCode();
+  assert.deepEqual(requests[0],{action:'create',province:'上海市',city:'闵行区',projectKey:'park'});
+  assert.equal(h.ctx.CITY_WORKSPACES['闵行区'],original);assert.equal(h.ctx.PROJECTS.park,local);
+  choice.value='main';await h.ctx.doGenerateInviteCode();
+  assert.deepEqual(requests[1],{...requests[0],projectKey:'main'});
+  assert.equal(h.ctx.ORG_WORKSPACES.next,other);
+  h.ctx.OPS_UI.invitations.query='独立产业园';assert.deepEqual(inviteCodes(h.ctx.opsInviteResults()),['NEW_PARK']);
 });
 
 test('monthly controls require admin and commit only the explicit server-confirmed schedule', async () => {
@@ -265,12 +274,12 @@ test('RAG create entry uses the invitation service and does not write local synt
   h.ctx.ragAddCityModal();
   const modal = h.modals.at(-1);
   assert.match(modal.body, /invProvinceInput/); assert.match(modal.body, /首位为主账号/);
-  h.input('invProvinceInput', '上海市'); h.input('invCityInput', '闵行区'); h.input('invEmailInput', '');
+  h.input('invProvinceInput', '上海市'); h.input('invCityInput', '闵行区'); h.input('invOrgInput','机构甲'); h.input('invEmailInput', '');
   let requests = 0;
   h.ctx.fetch = async (url) => {
     requests++; assert.equal(url, '/api/admin/invites');
-    return response(200, {ok: true, invite: {code: 'MAIN', city: '闵行区', projKey: 'main'}, project: {id: 'main', city: '闵行区', kb: []},
-      cityWorkspace: {projectKey: 'main', inviteCode: 'MAIN', ownerUser: null}});
+    return response(200, {ok: true, invite: {code: 'MAIN', city: '闵行区', projKey: 'main'}, project: {id: 'main', city: '闵行区',workspaceId:'main', kb: []},
+      cityWorkspace: {city:'闵行区',orgName:'机构甲',projectKey: 'main', inviteCode: 'MAIN', ownerUser: null}});
   };
   await h.ctx.ragDoAddCity();
   assert.equal(requests, 1); assert.deepEqual(Object.keys(h.ctx.PROJECTS), ['main']); assert.equal(h.ctx.ragCity, 'main');
@@ -353,4 +362,124 @@ test('canonical owner labels are escaped and registry secrets are removed from b
     huixiaozhao_kb_v1: {CITY_WORKSPACES: h.ctx.CITY_WORKSPACES}, PROJECTS: {}});
   assert.equal(snapshot.CITY_WORKSPACES, undefined); assert.equal(snapshot.huixiaozhao_kb_v1.CITY_WORKSPACES, undefined);
   h.ctx._authResetView(); assert.deepEqual(Object.keys(h.ctx.CITY_WORKSPACES), []);
+});
+
+
+test('same-city monthly controls and receipts stay on the clicked institution', async () => {
+  const h=await boot();h.admin();const old=seedCity(h),park=seedOrg(h),other=seedOrg(h,'next','新园区');
+  h.ctx.toast=()=>{};h.ctx.render=()=>{};
+  h.ctx.openMonthlyReportModal('闵行区');assert.equal(h.modals.length,0);
+  const html=h.ctx.opsMonthlyOverview();
+  assert.match(html,/闵行区 · 新园区 · next/);assert.match(html,/闵行区 · 独立产业园 · park/);
+  const actions=handlers(html).filter(item=>item.startsWith('openMonthlyReportModal('));
+  assert.equal(actions.length,3);
+  vm.runInContext(actions.find(item=>item.includes('"park"')),h.ctx);
+  assert.match(h.modals.at(-1).body,/独立产业园/);
+  h.ctx.fetch=async(url,options)=>{
+    const body=JSON.parse(options.body);assert.equal(body.projectKey,'park');
+    assert.equal(body.expectedMonthlyEnabled,false);assert.equal(body.monthlyEnabled,true);
+    return response(200,{ok:true,changed:true,city:park.city,projectKey:'park',cityWorkspace:{...park,monthlyEnabled:true,nextReportAt:120}});
+  };
+  assert.equal(await h.ctx.saveMonthlyReportSettings(),true);
+  assert.equal(h.ctx.ORG_WORKSPACES.park.monthlyEnabled,true);
+  assert.equal(h.ctx.ORG_WORKSPACES.next,other);assert.equal(h.ctx.CITY_WORKSPACES['闵行区'],old);
+});
+
+test('manual report creation requires a registered institution and deduplicates only within that workspace', async () => {
+  const h=await boot();h.admin();seedOrg(h);
+  const toasts=[];h.ctx.toast=message=>toasts.push(message);h.ctx.render=()=>{};
+  h.input('rrCity','闵行区');h.input('rrProv','上海');const picker=h.input('rrWorkspace','');
+  h.ctx._rrFlushOutbox=()=>{};
+  h.ctx.submitReportRequest();
+  assert.equal(Object.keys(h.ctx._rrOutbox).length,0);assert.match(toasts.at(-1),/明确选择/);
+  seedCity(h);seedOrg(h,'next','新园区');
+  const html=h.ctx.rrPanel();
+  assert.match(html,/id="rrWorkspace"/);assert.match(html,/独立产业园 · park/);assert.match(html,/新园区 · next/);
+  h.ctx.REPORT_REQUESTS=[{id:'rr-old',city:'闵行区',projectKey:'main',status:'running'},
+    {id:'rr-next',city:'闵行区',targetWorkspaceKey:'next',status:'running'}];
+  picker.value='next';h.ctx.rrSelectWorkspace('next');h.ctx.submitReportRequest();
+  assert.match(toasts.at(-1),/已有进行中的申请/);
+  picker.value='park';h.ctx.rrSelectWorkspace('park');assert.equal(h.nodes.rrProv.value,'上海市');
+  h.nodes.rrCity.value='另一个城市';h.ctx.submitReportRequest();assert.equal(Object.keys(h.ctx._rrOutbox).length,0);
+  h.ctx.rrSelectWorkspace('park');h.ctx.submitReportRequest();h.ctx.submitReportRequest();
+  const pending=Object.values(h.ctx._rrOutbox);
+  assert.equal(pending.length,1);assert.equal(pending[0].request.projectKey,'park');
+  assert.equal(Object.hasOwn(pending[0].request,'targetWorkspaceKey'),false);
+  assert.match(h.ctx.rrPanel({query:'独立产业园'}),/1 条报告记录/);
+  picker.value='';h.nodes.rrCity.value='未开通市';h.ctx.submitReportRequest();
+  assert.equal(Object.values(h.ctx._rrOutbox).length,2);
+});
+
+test('a report receipt for another workspace cannot confirm the selected institution', async () => {
+  const h=await boot();h.admin();seedOrg(h);seedCity(h);h.ctx.toast=()=>{};h.ctx.render=()=>{};
+  h.input('rrCity','闵行区');h.input('rrProv','上海市');h.input('rrWorkspace','park');
+  h.ctx.fetch=async()=>response(200,{ok:true,requests:[{...Object.values(h.ctx._rrOutbox)[0].request,projectKey:'main'}]});
+  await h.ctx.submitReportRequest();
+  assert.equal(h.ctx.REPORT_REQUESTS.length,0);assert.equal(Object.values(h.ctx._rrOutbox)[0].blocked,true);
+});
+
+test('same-city material readers, question answers and profiles remain on separate roots',async()=>{
+  const h=await boot();h.admin();seedCity(h);seedOrg(h);seedOrg(h,'next','新园区');
+  h.ctx.CITY_BASE_PACKAGES={'闵行区':'main'};
+  for(const key of ['main','park']){
+    const p=h.ctx.PROJECTS[key];
+    p.kb=[{t:'园区与承载条件',known:[{nature:'base',text:key+'自有材料'}]}];
+    p.onboarding={industry:[key+'自有问卷']};
+  }
+  assert.match(h.ctx.ragCityOptions(),/独立产业园/);assert.match(h.ctx.ragCityOptions(),/新园区/);
+  assert.equal(h.ctx.getCityBasePackage('闵行区','next').length,0);
+  h.ctx.cur='next';assert.equal(h.ctx.generateKbConclusions('闵行区').park.known.length,0);
+  assert.equal(h.ctx.getCityBasePackage('闵行区','park')[0].known[0].text,'park自有材料');
+  assert.equal(h.ctx.getCityBasePackage('闵行区','main')[0].known[0].text,'main自有材料');
+  h.ctx.PROJECTS.standalone={city:'闵行区',workspaceId:'standalone',kb:[]};
+  assert.equal(h.ctx.getCityBasePackage('闵行区','standalone').length,0);
+  assert.equal(h.ctx.getCityBasePackage('闵行区',null),null);
+  assert.equal(h.ctx.getCityBasePackage('其他市','main'),null);
+  h.ctx.cpCity='park';assert.equal(h.ctx.cpProjKey(),'park');
+  assert.match(h.ctx.cpCityOptions(),/独立产业园/);
+  assert.equal(h.ctx.cpOnboarding('park').industry[0],'park自有问卷');
+  assert.deepEqual(Array.from(h.ctx.cpCorpus('park'),item=>item.text),['park自有材料']);
+  h.ctx.PROJECTS.child={city:'闵行区',workspaceId:'park',isDemand:true,kb:[]};
+  h.ctx.ragCity='child';assert.equal(h.ctx.ragProjKey(),'park');
+});
+
+test('admin demand groups and uploads never combine two organizations in the same city',async()=>{
+  const h=await boot();h.admin();seedCity(h);seedOrg(h);h.ctx.DEMANDS=[];
+  for(const key of ['main','park']){
+    const child='d-'+key;
+    h.ctx.PROJECTS[child]={city:'闵行区',workspaceId:key,isDemand:true,topic:'电子材料',stage:1,kb:[],clues:[]};
+    h.ctx.DEMANDS.push({projKey:child});h.ctx.UPLOADS[key]=[{name:key+'.pdf'}];
+  }
+  h.ctx.resourceReviewChooseProject(['resource']);
+  assert.match(h.modals.at(-1).body,/独立产业园 \/ 电子材料/);assert.match(h.modals.at(-1).body,/地区主工作区 \/ 电子材料/);
+  h.ctx.OPS_UI.demands.query='独立产业园';const html=h.ctx.opsDemandResults();
+  assert.match(html,/1 个城市 · 1 个项目/);assert.match(html,/上传材料 1 份/);
+  const action=handlers(html).find(item=>item.includes('opsViewCityUploads('));
+  vm.runInContext(action.slice(action.indexOf('opsViewCityUploads(')),h.ctx);
+  assert.match(h.modals.at(-1).body,/park\.pdf/);assert.doesNotMatch(h.modals.at(-1).body,/main\.pdf/);
+});
+
+test('institution registry stays server-owned and a wrong invite receipt changes no workspace',async()=>{
+  const h=await boot();h.admin();seedCity(h);seedOrg(h);h.ctx.toast=()=>{};
+  const before=JSON.stringify([h.ctx.PROJECTS,h.ctx.ORG_WORKSPACES,h.ctx.CITY_WORKSPACES,h.ctx.INVITE_CODES]);
+  h.input('invWorkspaceInput','park');
+  h.ctx.fetch=async()=>response(200,{ok:true,invite:{code:'CURRENT',city:'闵行区',projKey:'main'},project:h.ctx.PROJECTS.main,cityWorkspace:h.ctx.CITY_WORKSPACES['闵行区']});
+  assert.equal(await h.ctx.doGenerateInviteCode(),false);
+  assert.equal(JSON.stringify([h.ctx.PROJECTS,h.ctx.ORG_WORKSPACES,h.ctx.CITY_WORKSPACES,h.ctx.INVITE_CODES]),before);
+  const raw={ORG_WORKSPACES:h.ctx.ORG_WORKSPACES},safe=h.ctx._safeSyncSnapshot({...raw,huixiaozhao_kb_v1:raw});
+  assert.equal(safe.ORG_WORKSPACES,undefined);assert.equal(safe.huixiaozhao_kb_v1.ORG_WORKSPACES,undefined);
+  h.ctx._authResetView();assert.deepEqual(Object.keys(h.ctx.ORG_WORKSPACES),[]);
+});
+
+test('legacy unbound or stale demand IDs cannot match by a city and topic alone',async()=>{
+  const h=await boot();h.admin();seedCity(h);seedOrg(h);
+  h.ctx.PROJECTS.park.topic='材料';h.ctx.PROJECTS.main.topic='园区';
+  h.ctx.DOCK_ITEMS=[{projKey:'park',city:'闵行区',topic:'材料',stage:'待处理'}];
+  h.ctx.NOTIFS=[];h.ctx.RESOURCES=[{alias:'目标企业'}];h.ctx.toast=()=>{};
+  for(const key of [null,'deleted']){
+    const demand={id:'legacy',city:'闵行区',topic:'材料',gov:'招商',projKey:key};
+    h.ctx.matchDemand=()=>demand;h.ctx.DEMANDS=[demand];h.ctx.doVerify(0);h.ctx.doArrangeDock('legacy');
+    assert.equal(h.ctx.NOTIFS.length,0);assert.equal(h.ctx.DOCK_ITEMS[0].stage,'待处理');
+    assert.equal(h.ctx.DOCK_ITEMS.length,1);assert.equal(demand.arranged,undefined);
+  }
 });

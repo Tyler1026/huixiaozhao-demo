@@ -40,7 +40,7 @@ def check_state(state):
 
     if not isinstance(state, dict):
         return {'counts': {}, 'issues': {'invalid_state': 1}}
-    fields = ('PROJECTS', 'INVITE_CODES', 'CITY_WORKSPACES', 'USER_PROFILES',
+    fields = ('PROJECTS', 'INVITE_CODES', 'CITY_WORKSPACES', 'ORG_WORKSPACES', 'USER_PROFILES',
               'CITY_ACCOUNTS', 'AUTH_SESSIONS', 'REPORT_REQUESTS', 'REPORT_PUBLICATIONS', 'UPLOADS')
     counts = {name: len(state.get(name, {})) for name in fields
               if isinstance(state.get(name, {}), (dict, list))}
@@ -62,7 +62,20 @@ def check_state(state):
     for record in invites.values():
         if not isinstance(record, dict) or record.get('projKey') not in projects:
             issue('invite_missing_project')
-    for city, record in (state.get('CITY_WORKSPACES') or {}).items():
+    bindings = list((state.get('CITY_WORKSPACES') or {}).items())
+    legacy_keys = {v.get('projectKey') for _, v in bindings
+                   if isinstance(v, dict) and isinstance(v.get('projectKey'), str)}
+    for key, record in (state.get('ORG_WORKSPACES') or {}).items():
+        if (not isinstance(record, dict) or record.get('projectKey') != key
+                or key in legacy_keys or not record.get('orgName') or not record.get('city')):
+            issue('invalid_org_workspace')
+            continue
+        project = projects.get(key) or {}
+        if (project.get('org') != record['orgName']
+                or project.get('province') != record.get('province')):
+            issue('org_project_binding')
+        bindings.append((record['city'], record))
+    for city, record in bindings:
         if not isinstance(record, dict):
             issue('invalid_city_workspace')
             continue

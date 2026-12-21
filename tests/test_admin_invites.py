@@ -361,7 +361,7 @@ class AdminInvitationTests(unittest.TestCase):
             self.assertNotIn('inviteCode', view['CITY_WORKSPACES']['同名市'])
         self.assertEqual(self.store.state['CITY_WORKSPACES']['同名市']['ownerUser'], 'new-0')
 
-    def test_base_package_copies_only_material_into_distinct_root(self):
+    def test_old_create_endpoint_starts_empty_even_with_city_package(self):
         token = self.login()
         state = self.store.state
         original = state['PROJECTS']['root-a']
@@ -375,13 +375,13 @@ class AdminInvitationTests(unittest.TestCase):
         self.assertEqual([section['t'] for section in result['project']['kb']], titles)
         self.assertEqual([[item['text'] for item in section['known']]
                           for section in result['project']['kb']],
-                         [['material-' + str(i)] for i in range(4)])
+                         [[], [], [], []])
         self.assertIsNone(result['project']['report'])
         self.assertNotIn('reportRequestId', result['project'])
         self.assertEqual(result['project']['clues'], [])
         self.assertEqual(self.store.state['PROJECTS']['root-a'], original)
 
-    def test_city_base_inheritance_keeps_only_explicit_public_items_in_standard_topics(self):
+    def test_city_base_and_private_items_stay_in_original_institution(self):
         token = self.login()
         state = self.store.state
         titles = ['主导产业与产业链', '园区与承载条件', '链主与存量企业', '政策、规划与领导关注']
@@ -414,14 +414,8 @@ class AdminInvitationTests(unittest.TestCase):
         result = self.manage({'action': 'create', 'city': '同名市'}, token=token)
         project = result['project']
         self.assertEqual([section['t'] for section in project['kb']], titles)
-        self.assertEqual([[item['text'] for item in section['known']] for section in project['kb']],
-                         [['public-base-' + str(i)] for i in range(4)])
-        self.assertTrue(all(item['nature'] == 'base' for section in project['kb'] for item in section['known']))
-        for number, section in enumerate(project['kb']):
-            self.assertEqual(section['known'], [{
-                'text': 'public-base-' + str(number), 'nature': 'base', 'origin': 'ai',
-                'src': 'https://public.example.test/source-' + str(number),
-            }])
+        self.assertEqual([section['known'] for section in project['kb']], [[], [], [], []])
+        self.assertNotIn('public-base-', json.dumps(project))
         self.assertNotIn('private-', json.dumps(project, ensure_ascii=False))
         self.assertEqual(self.store.state['PROJECTS'][result['invite']['projKey']], project)
         self.assertEqual(self.store.state['PROJECTS']['root-a'], original)
@@ -446,7 +440,7 @@ class AdminInvitationTests(unittest.TestCase):
         sections = result['project']['kb']
         self.assertEqual([section['t'] for section in sections], titles)
         self.assertEqual([[item['text'] for item in section['known']] for section in sections],
-                         [['public-0'], ['public-1'], ['public-2'], []])
+                         [[], [], [], []])
         self.assertNotIn('private-', json.dumps(result['project'], ensure_ascii=False))
         self.assertEqual(self.store.state['PROJECTS']['root-a'], source)
 

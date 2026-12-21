@@ -5358,17 +5358,12 @@ var DEMANDS=[];
 /* 目标企业库（管理端录入，跨端同步供政府端产业链图谱关联展示） */
 var OPS_ENT=OPS_ENT||[];
 
-/* 【2026-09-29】城市基础包：{城市名: 权威projKey}，轻量指针表，不冗余存数据。
-   权威projKey下 kb[].known[] 里 nature==='base' 的条目才是"基础城市包"内容
-   （14-Agent流水线首轮产出），其余 nature（support/interview/fix）是各工作区
-   自己的补充材料，永远不共享、不进这份指针指向的引用。
-   新工作区不复制这234条到自己的kb里——展示时实时读取本函数，真正共享引用，
-   而不是创建时拷贝一份快照（快照会在源头更新后过期）。 */
+/* 历史城市指针只用于兼容存储。基础资料可能由机构上传材料生成，只读本工作区。 */
 var CITY_BASE_PACKAGES=CITY_BASE_PACKAGES||{};
-function getCityBasePackage(city){
-  var authorityKey=CITY_BASE_PACKAGES[city];
-  var authority=authorityKey&&PROJECTS[authorityKey];
-  if(!authority||!Array.isArray(authority.kb)) return null; // 该城市尚无基础包，调用方应展示真正的空，不是占位假文本
+function getCityBasePackage(city,projectKey){
+  var root=AUTH&&AUTH.projKey,authority=root&&PROJECTS[root];
+  if(!root||_authWorkspaceOf(projectKey||cur)!==root||!authority||authority.city!==city||
+     (authority.workspaceId&&authority.workspaceId!==root)||!Array.isArray(authority.kb))return null;
   // 【2026-09-29】权威工作区的 kb 可能带额外的非标准主题（如"数据边界与缺口"
   // "产业分析AI问答"——运营过程中追加的，不是14-Agent首轮固定产出的4个标准
   // 分区）。之前这里对全部主题做 map，导致这些额外主题（即使 known 是空数组）
@@ -5380,7 +5375,7 @@ function getCityBasePackage(city){
     var baseKnown=(topic.known||[]).filter(function(it){
       return it&&typeof it==='object'&&it.nature==='base';
     });
-    return {icon:topic.icon,t:topic.t,sub:topic.sub,tag:topic.tag,known:baseKnown};
+    return {icon:topic.icon,t:topic.t,sub:topic.sub,tag:topic.tag,known:JSON.parse(JSON.stringify(baseKnown))};
   });
 }
 
@@ -5526,7 +5521,7 @@ function _safeProfiles(profiles){
 }
 function _safeSyncSnapshot(raw){
   var data=Object.assign({},raw||{});
-  ['KB_EDITS','USER_PROFILES','CITY_ACCOUNTS','INVITE_CODES','CITY_WORKSPACES','ACCOUNTS','AUTH','auth','password','pwd','token'].forEach(function(k){delete data[k];});
+  ['KB_EDITS','USER_PROFILES','CITY_ACCOUNTS','INVITE_CODES','CITY_WORKSPACES','ORG_WORKSPACES','CITY_BASE_PACKAGES','clientWorkspace','ACCOUNTS','AUTH','auth','password','pwd','token'].forEach(function(k){delete data[k];});
   if(data.REPORTSTATE){data.REPORTSTATE=Object.assign({},data.REPORTSTATE);Object.keys(data.REPORTSTATE).forEach(function(key){var state=Object.assign({},data.REPORTSTATE[key]);Object.keys(state).forEach(function(field){if(/^chain/.test(field)||field==='pendingChainSaves')delete state[field];});data.REPORTSTATE[key]=state;});}
   if(data.PROJECTS){data.PROJECTS=Object.assign({},data.PROJECTS);Object.keys(data.PROJECTS).forEach(function(key){data.PROJECTS[key]=Object.assign({},data.PROJECTS[key]);delete data.PROJECTS[key].segmentLevels;});}
   if(data.huixiaozhao_kb_v1)data.huixiaozhao_kb_v1=_safeSyncSnapshot(data.huixiaozhao_kb_v1);
@@ -5535,7 +5530,14 @@ function _safeSyncSnapshot(raw){
 function saveAuth(){try{localStorage.removeItem('hxz_auth');}catch(_){} }
 function _purgeAuthCache(){
   saveAuth();
-  try{var raw=localStorage.getItem('huixiaozhao_kb_v1');if(raw)localStorage.setItem('huixiaozhao_kb_v1',JSON.stringify(_safeSyncSnapshot(JSON.parse(raw))));}catch(_){}
+  try{
+    var raw=localStorage.getItem('huixiaozhao_kb_v1');
+    if(raw){
+      var cached=JSON.parse(raw),clean=_safeSyncSnapshot(cached);
+      if(cached.clientWorkspace)clean.clientWorkspace=cached.clientWorkspace;
+      localStorage.setItem('huixiaozhao_kb_v1',JSON.stringify(clean));
+    }
+  }catch(_){}
 }
 function _authResetView(){
   if(typeof resetSubmittedDemandAccess==='function')resetSubmittedDemandAccess();
@@ -5552,7 +5554,10 @@ function _authResetView(){
   if(window._syncTimer){clearTimeout(window._syncTimer);window._syncTimer=null;}
   window._serverSyncLock=false;window._verifyInProgress=false;window._reportGenerating=false;
   window.DELETED_PROJECTS=[];window.DELETED_CLUES=[];window.__lastSyncFp=null;
-  cur=null;view='login';
+  cur=null;view='login';curKb=null;curDemand=null;curSub=null;detailOpen=false;detailData=null;
+  ['dlReportModal','summaryModalWrap','modalLayer','conflictModal','kbConflictPanel'].forEach(function(id){
+    var node=typeof document!=='undefined'&&document.getElementById&&document.getElementById(id);if(node&&node.remove)node.remove();
+  });
   if(typeof render==='function'){render._restored=false;render._routed=false;render._serverSynced=false;}
   try{['huixiaozhao_kb_v1','hxz_uploads','hxz_reportstate','hxz_report_history','hxz_rpt_history','hxz_auth','HXZ_UPLOAD_TOMBS','HXZ_KBCHAT_TOMBS','hxz_subproj'].forEach(function(k){localStorage.removeItem(k);});}catch(_){}
 }
@@ -5563,6 +5568,8 @@ function _authAccept(auth){
   try{var selection=JSON.parse(localStorage.getItem('hxz_kb_selection_v1')||'{}');if(selection.user&&selection.user!==auth.user)localStorage.removeItem('hxz_kb_selection_v1');}catch(_){localStorage.removeItem('hxz_kb_selection_v1');}
   _authEpoch++;_authResetView();
   AUTH={user:auth.user,city:auth.city||'',projKey:auth.projKey||null,projectKeys:keys,role:auth.role||'member',scope:auth.scope||'user',who:auth.who||auth.user,org:auth.org||'',resident:!!auth.resident};
+  AUTH.workspaceLabels=Object.create(null);
+  if(auth.workspaceLabels)_rememberWorkspaceLabels(auth.workspaceLabels);
   _authState='ready';_authError='';cur=AUTH.projKey;view='knowledge';saveAuth();
   return AUTH;
 }
@@ -5645,13 +5652,69 @@ function logout(){
 function _authProjectKeys(){return AUTH&&Array.isArray(AUTH.projectKeys)?AUTH.projectKeys:[];}
 function _authWorkspaceOf(key){
   var keys=_authProjectKeys(),p=PROJECTS[key];
-  if(keys.indexOf(key)>=0)return key;
+  if(keys.indexOf(key)>=0)return key===AUTH.projKey||p?key:null;
   return p&&keys.indexOf(p.workspaceId)>=0?p.workspaceId:null;
 }
 function _authFilterProjects(projects){
-  var filtered={},keys=_authProjectKeys();
-  Object.keys(projects||{}).forEach(function(k){var p=projects[k];if(p&&(keys.indexOf(k)>=0||keys.indexOf(p.workspaceId)>=0))filtered[k]=p;});
+  var filtered={},root=AUTH&&AUTH.projKey,keys=_authProjectKeys();
+  if(!root||keys.indexOf(root)<0)return filtered;
+  Object.keys(projects||{}).forEach(function(k){
+    var p=projects[k];
+    if(p&&(k===root?(!p.workspaceId||p.workspaceId===root):keys.indexOf(k)<0&&p.workspaceId===root))filtered[k]=p;
+  });
   return filtered;
+}
+function _rememberWorkspaceLabels(labels,projects){
+  if(!AUTH.workspaceLabels)AUTH.workspaceLabels=Object.create(null);
+  _authProjectKeys().forEach(function(key){
+    var label=labels&&labels[key],p=projects&&projects[key],saved=AUTH.workspaceLabels[key]||{};
+    AUTH.workspaceLabels[key]={city:label&&label.city||saved.city||p&&p.city||'',
+      orgName:label&&label.orgName||saved.orgName||p&&p.org||''};
+  });
+}
+function workspaceDisplayName(key){
+  var label=AUTH&&AUTH.workspaceLabels&&AUTH.workspaceLabels[key]||{},p=PROJECTS[key]||{};
+  var city=label.city||p.city||'',org=label.orgName||p.org||'';
+  return (city&&org&&city!==org?city+' · '+org:org||city)||'工作区';
+}
+// Older servers return the union of memberships. Keep only the selected
+// root and its explicit children in live data and subsequent snapshots.
+function _activeWorkspaceSnapshot(data){
+  if(!AUTH||!AUTH.projKey)return data;
+  var root=AUTH.projKey,scoped=Object.assign({},data),projects=_authFilterProjects(data.PROJECTS);
+  var ids=new Set(Object.keys(projects));
+  function select(map,include){
+    var result={};Object.keys(map||{}).forEach(function(key){if(include(key))result[key]=map[key];});
+    return result;
+  }
+  function project(key){return ids.has(key);}
+  function chat(key){return key==='workspace:'+root||project(key);}
+  scoped.PROJECTS=projects;
+  if(!project(scoped.cur))scoped.cur=root;
+  ['KB_EDITS','REPORTSTATE','REPORT_HISTORY','UPLOADS','KB_FILE_CHUNKS','KB_CONFIRMS','KB_CONFIRM_TOMBS','KB_ITEM_TOMBS','KB_UNLOCKED','PENDING_CONFIRMS','DOCK_LOGS'].forEach(function(field){
+    if(data[field])scoped[field]=select(data[field],project);
+  });
+  if(data.KB_CHAT)scoped.KB_CHAT=select(data.KB_CHAT,chat);
+  if(data.KB_CHAT_TOMBS)scoped.KB_CHAT_TOMBS=select(data.KB_CHAT_TOMBS,function(key){return chat(key.split('::')[0]);});
+  if(data.UPLOAD_TOMBS)scoped.UPLOAD_TOMBS=select(data.UPLOAD_TOMBS,function(key){return project(key.split('::')[0]);});
+  if(data.DEMANDS)scoped.DEMANDS=data.DEMANDS.filter(function(d){
+    if(!d)return false;
+    if(d.projKey||d.projectKey)return project(d.projKey||d.projectKey)&&(!d.projectKey||!d.projKey||d.projKey===d.projectKey);
+    return project(d.id)||typeof d.id==='string'&&d.id[0]==='d'&&project(d.id.slice(1));
+  });
+  if(data.DELETED_PROJECTS)scoped.DELETED_PROJECTS=data.DELETED_PROJECTS.filter(function(key){return project(key)||_authWorkspaceOf(key)===root;});
+  if(data.DELETED_CLUES)scoped.DELETED_CLUES=data.DELETED_CLUES.filter(function(key){return project(key.split('::')[0]);});
+  delete scoped.CITY_BASE_PACKAGES;
+  return scoped;
+}
+function _workspaceCacheMatches(data){
+  if(!AUTH||!data||data.clientUser!==AUTH.user)return false;
+  if(data.clientWorkspace!==undefined)return data.clientWorkspace===AUTH.projKey;
+  // A legacy single-team cache may have no marker. Do not admit another root.
+  return _authProjectKeys().length===1&&!Object.keys(data.PROJECTS||{}).some(function(key){
+    var p=data.PROJECTS[key];
+    return key!==AUTH.projKey&&p&&p.workspaceId!==AUTH.projKey;
+  });
 }
 /* A new direction inherits its selected parent's workspace, including in the admin UI. */
 function _projectWorkspaceId(parentKey){
@@ -5666,12 +5729,42 @@ function _authReadSync(response){
   if(response.ok===false)throw new Error('工作区暂时不可用');
   return response.json();
 }
-function _authWorkspaceChanged(auth){_authAccept(auth);var epoch=_authEpoch;return new Promise(function(resolve){restoreFromServer(function(ok){if(epoch!==_authEpoch){resolve(false);return;}render._routed=true;render._restored=true;render._serverSynced=!!ok;cur=AUTH&&AUTH.projKey;view='knowledge';render();resolve(ok);});});}
+function _authWorkspaceChanged(auth){
+  if(!auth||auth.user!==AUTH.user||!auth.projKey)throw new Error('工作区授权响应不完整，请重新登录确认');
+  _authAccept(auth);
+  var epoch=_authEpoch,root=document.getElementById('root');
+  if(root)root.textContent='正在加载工作区…';
+  return new Promise(function(resolve){
+    var request=restoreFromServer(function(ok){
+      if(epoch!==_authEpoch){resolve(false);return;}
+      render._routed=true;render._restored=true;render._serverSynced=!!ok;
+      cur=AUTH.projKey;view='knowledge';render();resolve(ok);
+    });
+    // Superseded reads intentionally skip the callback. Release the switch lock too.
+    if(request&&typeof request.then==='function')request.then(function(){resolve(false);},function(){resolve(false);});
+  });
+}
+async function _changeAfterSave(action){
+  if(window._reportGenerating||window._verifyInProgress||window._interviewState&&window._interviewState.active)
+    throw new Error('当前工作区还有进行中的操作，请完成后再切换');
+  var pending=typeof WORKSPACE_SYNC!=='undefined'&&WORKSPACE_SYNC.pending;
+  if(pending&&(!await workspaceSyncSend(pending)||WORKSPACE_SYNC.pending))
+    throw new Error('当前工作区的更改尚未保存，请重试保存后再切换');
+  return action();
+}
 function switchAuthWorkspace(key){
   if(!AUTH||_authProjectKeys().indexOf(key)<0){toast('没有该工作区权限');return Promise.resolve(false);}
   if(switchAuthWorkspace._pending)return switchAuthWorkspace._pending;
+  if(key===AUTH.projKey)return Promise.resolve(true);
+  if(typeof joinWorkspace==='function'&&joinWorkspace._inFlight)return Promise.resolve(false);
   var switchEpoch=_authEpoch;
-  switchAuthWorkspace._pending=_authJson('/api/auth/workspace',{projKey:key}).then(function(data){if(switchEpoch!==_authEpoch)throw new Error('会话已变化，请重新登录');return _authWorkspaceChanged(data.auth);}).catch(function(error){toast(error.message);return false;}).then(function(ok){switchAuthWorkspace._pending=null;return ok;});
+  switchAuthWorkspace._pending=_changeAfterSave(function(){
+    if(switchEpoch!==_authEpoch)throw new Error('会话已变化，请重新登录');
+    return _authJson('/api/auth/workspace',{projKey:key});
+  }).then(function(data){
+    if(switchEpoch!==_authEpoch||!data.auth||data.auth.projKey!==key)throw new Error('工作区响应不匹配，请重新登录确认');
+    return _authWorkspaceChanged(data.auth);
+  }).catch(function(error){toast(error.message);return false;}).then(function(ok){switchAuthWorkspace._pending=null;return ok;});
   return switchAuthWorkspace._pending;
 }
 loadAuth();
@@ -5679,7 +5772,7 @@ loadAuth();
 var REPORTSTATE={};
 function rs(){var k=cur;if(!REPORTSTATE[k])REPORTSTATE[k]={ver:1,finalized:false,patches:[],edits:{}};return REPORTSTATE[k];}
 function P(){return cur&&PROJECTS[cur]||{}}
-/* 政府端账号按城市独立：返回当前登录城市（cur所在城市）的项目key列表 */
+/* 仅列出当前机构的项目。 */
 function cityKeys(){
   return Object.keys(PROJECTS).filter(function(k){return AUTH&&_authWorkspaceOf(k)===AUTH.projKey;});
 }
@@ -6121,7 +6214,7 @@ function render(){
   if(workspace&&(view==='knowledge'||view==='settings'))cur=workspace;
   if(!workspace)cur=AUTH.projKey||null;
   if(!cur||!PROJECTS[cur]){
-    if(authRoot)authRoot.innerHTML='<div style="padding:60px;text-align:center;color:#667590">'+(render._serverSynced?'当前账号尚无可用工作区，请通过邀请码加入团队或联系管理员。':'工作区暂未加载，请重试。')+'<p><button onclick="openJoinWorkspace()">通过邀请码加入工作区</button> <button onclick="render._routed=false;render()">重新加载</button> <button onclick="logout()">退出登录</button></p></div>';
+    if(authRoot)authRoot.innerHTML='<div style="padding:60px;text-align:center;color:#667590">'+(render._serverSynced?'当前账号尚无可用工作区，请通过邀请码加入团队或联系管理员。':'工作区暂未加载，请重试。')+'<p><button onclick="openJoinWorkspace()">通过邀请码加入工作区</button> <button onclick="loadAuth()">重新加载</button> <button onclick="logout()">退出登录</button></p></div>';
     return;
   }
   if(view==='setup'||!cur||!PROJECTS[cur]){var _root=$('#root');if(_root){_root.innerHTML='<div style="height:100vh;background:#f5f7fb">'+setupPage()+'</div>';bind();} return;}
@@ -6257,7 +6350,7 @@ function registerPage(){
           '<input id="regInviteCode" type="text" placeholder="向招商团队获取邀请码" oninput="regClearInvalid(this);onInviteCodeInput()" autocomplete="off" style="width:100%;box-sizing:border-box;min-height:42px;padding:8px 12px;border:1px solid #d8e0ed;border-radius:9px;outline:0;font-size:14px;text-transform:uppercase;letter-spacing:.5px">'+
           '</span>'+
         '</label>'+
-        '<div id="regInviteHint" style="font-size:12px;color:#8492a6;margin-top:-4px">输入邀请码后自动识别所在城市</div>'+
+        '<div id="regInviteHint" style="font-size:12px;color:#8492a6;margin-top:-4px">输入邀请码后自动识别城市和工作区</div>'+
         '<label style="display:grid;gap:5px;font-size:12px;color:#52637a">所在城市（由邀请码自动确定）'+
           '<input id="regCity" type="text" disabled placeholder="—" style="min-height:42px;padding:8px 12px;border:1px solid #e6ebf3;border-radius:9px;outline:0;font-size:14px;background:#f6f8fc;color:#52637a"></label>'+
         '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">'+
@@ -6277,27 +6370,34 @@ function registerPage(){
           fld('regTitle','职务 *','如 科长')+
         '</div>'+
         '<div id="regErr" style="display:none;font-size:12px;color:#dc2626;margin-top:-2px"></div>'+
-        '<button onclick="doRegister()" style="min-height:46px;margin-top:4px;border:none;border-radius:10px;background:linear-gradient(135deg,#1a56db,#6366f1);color:#fff;font-size:15px;font-weight:650;cursor:pointer">提交注册并登录</button>'+
+        '<button id="registerSubmit" disabled onclick="doRegister()" style="min-height:46px;margin-top:4px;border:none;border-radius:10px;background:linear-gradient(135deg,#1a56db,#6366f1);color:#fff;font-size:15px;font-weight:650;cursor:pointer">提交注册并登录</button>'+
         '<button onclick="regBack()" style="min-height:40px;border:none;background:none;color:#8492a6;font-size:13px;cursor:pointer">已有账号？返回登录</button>'+
       '</div>'+
     '</div></div>';
 }
 
 var _regInviteSequence=0, _regInviteTimer=null;
-/* Server validation provides only the city, never the invitation registry. */
-function onInviteCodeInput(){
-  var input=document.getElementById('regInviteCode'),city=document.getElementById('regCity'),hint=document.getElementById('regInviteHint');
+/* Only the invitation validation endpoint identifies the target team. */
+function onInviteCodeInput(joining){
+  var inputId=joining?'joinInviteCode':'regInviteCode',input=document.getElementById(inputId),city=!joining&&document.getElementById('regCity'),
+      hint=document.getElementById(joining?'joinInviteError':'regInviteHint'),submit=document.getElementById(joining?'joinSubmit':'registerSubmit');
   if(!input)return;
   var code=input.value.trim().toUpperCase(),sequence=++_regInviteSequence;
   if(_regInviteTimer)clearTimeout(_regInviteTimer);
   if(city)city.value='';
-  if(!code){if(hint)hint.textContent='输入邀请码后自动识别所在城市';return;}
+  if(submit)submit.disabled=true;
+  if(!code){if(hint)hint.textContent='输入邀请码后自动识别城市和工作区';return;}
   if(hint){hint.textContent='正在验证邀请码…';hint.style.color='#8492a6';}
   _regInviteTimer=setTimeout(function(){
     _authJson('/api/auth/invite/validate',{inviteCode:code}).then(function(data){
-      if(sequence!==_regInviteSequence||!document.getElementById('regInviteCode')||input.value.trim().toUpperCase()!==code)return;
+      if(sequence!==_regInviteSequence||document.getElementById(inputId)!==input||input.value.trim().toUpperCase()!==code)return;
       if(city)city.value=data.city||'';
-      if(hint){hint.textContent='邀请码有效，将加入「'+(data.city||'')+'」工作区';hint.style.color='#2D5BE3';}
+      if(hint){
+        hint.textContent=data.orgName?'邀请码有效，将加入「'+data.city+' · '+data.orgName+'」工作区':
+          '邀请码有效，将加入「'+data.city+'」原工作区';
+        hint.style.color='#2D5BE3';
+      }
+      if(submit)submit.disabled=false;
     }).catch(function(error){if(sequence!==_regInviteSequence)return;if(hint){hint.textContent=error.message||'验证失败，请重试';hint.style.color='#dc2626';}});
   },300);
 }
@@ -6341,17 +6441,22 @@ function doLogin(){
 }
 function openJoinWorkspace(){
   if(!AUTH)return;
-  openModal('通过邀请码加入工作区','<p>加入新团队后，原工作区会保留，可随时切换。</p><input id="joinInviteCode" placeholder="请输入新团队邀请码" autocomplete="off" style="width:100%;min-height:42px"><p id="joinInviteError" style="color:#dc2626"></p>','<button class="ghost-button" onclick="closeModal()">取消</button><button class="primary-button" onclick="joinWorkspace()">加入工作区</button>');
+  openModal('通过邀请码加入工作区','<p>加入新团队后，原工作区会保留，可随时切换。</p><input id="joinInviteCode" oninput="onInviteCodeInput(true)" placeholder="请输入新团队邀请码" autocomplete="off" style="width:100%;min-height:42px"><p id="joinInviteError" style="color:#dc2626"></p>','<button class="ghost-button" onclick="closeModal()">取消</button><button id="joinSubmit" disabled class="primary-button" onclick="joinWorkspace()">确认加入工作区</button>');
 }
 function joinWorkspace(){
   if(joinWorkspace._inFlight)return joinWorkspace._inFlight;
   var input=document.getElementById('joinInviteCode'),errorEl=document.getElementById('joinInviteError'),code=(input&&input.value||'').trim().toUpperCase();
   if(!code){if(errorEl)errorEl.textContent='请输入邀请码';return;}
+  if(switchAuthWorkspace._pending)return switchAuthWorkspace._pending;
   var previousKeys=_authProjectKeys().slice(),joinEpoch=_authEpoch;
-  joinWorkspace._inFlight=_authJson('/api/auth/join',{inviteCode:code}).then(function(data){
+  joinWorkspace._inFlight=_changeAfterSave(function(){
+    if(joinEpoch!==_authEpoch||input!==document.getElementById('joinInviteCode')||input.value.trim().toUpperCase()!==code)
+      throw new Error('邀请码或会话已变化，请重新确认');
+    return _authJson('/api/auth/join',{inviteCode:code});
+  }).then(function(data){
     if(joinEpoch!==_authEpoch)throw new Error('会话已变化，请重新登录');
     if(!data.auth||!Array.isArray(data.auth.projectKeys)||previousKeys.some(function(k){return data.auth.projectKeys.indexOf(k)<0;}))throw new Error('工作区授权响应不完整，请重新登录确认');
-    closeModal();return _authWorkspaceChanged(data.auth).then(function(){toast('已加入新工作区，原工作区已保留');});
+    closeModal();return _authWorkspaceChanged(data.auth).then(function(ok){if(ok)toast('已加入「'+workspaceDisplayName(data.auth.projKey)+'」，原工作区已保留');});
   }).catch(function(error){if(errorEl)errorEl.textContent=error.message||'加入失败，请重试';}).then(function(){joinWorkspace._inFlight=null;});
   return joinWorkspace._inFlight;
 }
@@ -6373,7 +6478,7 @@ function reviveProjectShell(projKey, city){
   var hasRh=rh && rh.length>0;
   if(!hasRs && !hasRh) return null;            // 没有任何可恢复数据，交回原流程
   var _city=city||(rs&&rs.city)||(AUTH&&AUTH.city)||'';
-  var _c=(typeof generateKbConclusions==='function')?generateKbConclusions(_city):null;
+  var _c=(typeof generateKbConclusions==='function')?generateKbConclusions(_city,projKey):null;
   // 历史做过的方向：优先取报告状态里的记录，保留用户原有方向不丢
   var _topics=[];
   try{
@@ -6412,7 +6517,7 @@ function reviveProjectShell(projKey, city){
 }
 function autoProvisionCity(city){
   city=(city||'').trim(); if(!city) return null;
-  var exist=Object.keys(PROJECTS).filter(function(k){return PROJECTS[k]&&PROJECTS[k].city===city;});
+  var exist=cityKeys().filter(function(k){return PROJECTS[k]&&PROJECTS[k].city===city&&!PROJECTS[k].isDemand;});
   if(exist.length) return exist[0];
   var key='p'+Date.now().toString(36);
   var _c=generateKbConclusions(city);
@@ -6695,7 +6800,7 @@ function onbWorkspaceKey(city){
   var p=PROJECTS[cur];
   if(!p||p.city!==city)return '';
   if(AUTH.scope==='admin')return cur;
-  return typeof _authWorkspaceOf==='function'&&_authWorkspaceOf(cur)?cur:'';
+  return typeof _authWorkspaceOf==='function'&&_authWorkspaceOf(cur)===AUTH.projKey?cur:'';
 }
 function onbSessionCurrent(session){
   return !!session&&_onbSession===session&&session.originKey===(typeof cur==='undefined'?null:cur)
@@ -7002,20 +7107,21 @@ function _startProjectAnalysis(city, onboardingAns){
   };
   cur=key;
   DEMANDS.push({id:'d'+key,city:city,gov:city+'市招商局·负责人',topic:city+'产业链招引',domain:'待确认',need:'待分析',submit:'刚刚',res:'none',resLabel:'待研判',clues:0,note:'',ai:''});
-  persist();
+  var saved=persist();
 
   // 真正摄取 onboarding 阶段上传的文件（读取内容→切片→入库），修复"0个来源已扫描"
-  if(_setupFiles&&_setupFiles.length){ ingestSetupFiles(_setupFiles, key); }
+  if(_setupFiles&&_setupFiles.length){ ingestSetupFiles(_setupFiles, key, saved.snapshot); }
 
   // 启动动画，动画结束后自动进入（autoEnter=true 时跳过按钮）
   runAnalysisAnim(city, fileName, 0, null);
 }
 
 /* onboarding 阶段上传文件的真实摄取：读取内容→切片→写入 KB_FILE_CHUNKS/UPLOADS */
-function ingestSetupFiles(files, projKey){
+function ingestSetupFiles(files, projKey, snapshot){
   var epoch=originalUploadEpoch();
   if(!PROJECTS[projKey])return Promise.resolve([]);
-  var snapshot=JSON.parse(localStorage.getItem('huixiaozhao_kb_v1')||'{}');
+  // Use this tab's project snapshot even when a different team just wrote the shared cache.
+  if(!snapshot)snapshot={PROJECTS:{[projKey]:PROJECTS[projKey]}};
   return fetch('/api/sync',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(_safeSyncSnapshot(snapshot))})
     .then(function(r){return r.json();}).then(function(result){
       if(!originalUploadSessionCurrent(epoch))return [];
@@ -7155,15 +7261,14 @@ function ensureAiReport(topic, city){
   });
 }
 var SZ_REPORT_TEXT=''; /* 移除硬编码报告文本 */
-function generateKbConclusions(city){
+function generateKbConclusions(city,projectKey){
   // 【2026-09-29】彻底删除demo假文本（此前恢复的"随州6条硬编码"和"通用骨架占位文本"
   // 都是编出来的，不是真实数据，用户明确否决"绝不接受任何demo假数据"）。
-  // 改为从 CITY_BASE_PACKAGES 全局指针表动态读取真实城市包内容（14-Agent流水线
-  // 首轮产出，nature==='base' 的条目，见 getCityBasePackage() 定义于 03.js）。
+  // 仅读本工作区已有的报告基础资料。
   // 该城市没有基础包时，返回真正的空 known:[]，不再用任何占位假文本填充——
   // 界面应该展示真正的"未开始"状态，让干部知道需要管理员先发起报告生成，
   // 而不是被一段看起来像结论的假文字误导。
-  var base=getCityBasePackage(city); // null 或 [{icon,t,sub,tag,known}, ...] 4个标准主题
+  var base=getCityBasePackage(city,projectKey); // null 或 [{icon,t,sub,tag,known}, ...] 4个标准主题
   var byTitle={};
   if(base){ base.forEach(function(topic){ byTitle[topic.t]=topic; }); }
   function pick(title){
@@ -7189,8 +7294,10 @@ function showDownloadReport(){
   function esc(value){return String(value==null?'':value).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
   var files=(p.reportFiles||[]).filter(function(file){
     return file&&typeof file.name==='string'&&typeof file.downloadUrl==='string'
-      &&/^\/(?!\/)/.test(file.downloadUrl)&&p.reportRequestId
+      &&/^\/api\/report-file\?/.test(file.downloadUrl)&&p.reportRequestId&&['full','short','research'].indexOf(file.kind)>=0
       &&(!file.reportRequestId||file.reportRequestId===p.reportRequestId);
+  }).map(function(file){
+    return {name:file.name,kind:file.kind,downloadUrl:'/api/report-file?city='+encodeURIComponent(p.city||'')+'&requestId='+encodeURIComponent(p.reportRequestId)+'&kind='+file.kind};
   });
   if(p.reportRequestId&&context.state.sourceReportId===p.reportRequestId&&!files.some(function(file){return file.kind==='research';})){
     files.push({kind:'research',name:'完整研究附件（ZIP）',downloadUrl:'/api/report-file?city='+encodeURIComponent(p.city||'')+'&requestId='+encodeURIComponent(p.reportRequestId)+'&kind=research'});
@@ -7475,7 +7582,7 @@ function topbar(p){
       '<span style="margin:0 10px;color:#cbd7e6">/</span>'+
       '<strong id="topbarTopic" style="color:var(--blue-dark)">'+_authEscape((view==='home'||view==='docking')?'招商对接工作区':p.topic)+'</strong>'+
     '</div>'+
-    '<div class="top-meta"><span><i class="i">🛰️</i>'+_authEscape(p.city)+'城市智库已连接</span><span><i class="i">🕒</i>当前时间 '+nowLabel()+'</span>'+
+    '<div class="top-meta"><span><i class="i">🛰️</i>'+_authEscape(AUTH&&AUTH.projKey?workspaceDisplayName(AUTH.projKey):p.city)+' · 城市智库已连接</span><span><i class="i">🕒</i>当前时间 '+nowLabel()+'</span>'+
       '<span style="position:relative;cursor:pointer" onclick="toggleNotif(event)"><i class="i">🔔</i>'+
         '<b id="reminderUnreadBadge"'+(unreadCount()>0?'':' hidden')+' style="position:absolute;top:-4px;right:-6px;min-width:15px;height:15px;padding:0 3px;border-radius:8px;background:#c85b09;color:#fff;font-size:9px;line-height:15px;text-align:center;font-weight:700">'+unreadCount()+'</b>'+
         '<div id="notifPanel" style="display:none;position:absolute;top:30px;right:0;width:380px;max-height:520px;overflow-y:auto;background:#fff;border:1px solid #d8e0ed;border-radius:12px;box-shadow:0 12px 32px rgba(11,24,59,.16);z-index:70;text-align:left;cursor:default" onclick="event.stopPropagation()">'+notifList()+'</div>'+
@@ -13587,8 +13694,13 @@ function detailSettings(p){
    邀请码生成权限不在此处开放——政府端任何角色都不能生成邀请码，见 canGenerateInviteCode()。 */
 function authWorkspaceBlock(sectionClass){
   if(!AUTH)return '';
-  var options=_authProjectKeys().map(function(key){var p=PROJECTS[key];return '<option value="'+_authEscape(key)+'"'+(AUTH.projKey===key?' selected':'')+'>'+_authEscape((p&&p.city||'工作区')+' · '+key)+'</option>';}).join('');
-  return '<div class="'+(sectionClass==='settings-section'?'settings-section':'detail-block')+'"><h3>我的工作区</h3><select aria-label="切换工作区" onchange="switchAuthWorkspace(this.value)" style="width:100%;min-height:40px">'+options+'</select><button class="ghost-button" style="margin-top:10px" onclick="openJoinWorkspace()">通过邀请码加入工作区</button><p style="color:#8492a6;font-size:12px">邀请码只在加入团队时使用，日常登录使用账号和密码。</p></div>';
+  var keys=_authProjectKeys(),labels=keys.map(workspaceDisplayName);
+  var options=keys.map(function(key,index){
+    var name=labels[index];
+    if(labels.indexOf(name)!==labels.lastIndexOf(name)||name==='工作区')name+=' · '+key;
+    return '<option value="'+_authEscape(key)+'"'+(AUTH.projKey===key?' selected':'')+'>'+_authEscape(name)+'</option>';
+  }).join('');
+  return '<div class="'+(sectionClass==='settings-section'?'settings-section':'detail-block')+'"><h3>我的工作区</h3><select aria-label="切换工作区" onchange="switchAuthWorkspace(this.value);this.value=AUTH.projKey" style="width:100%;min-height:40px">'+options+'</select><button class="ghost-button" style="margin-top:10px" onclick="openJoinWorkspace()">通过邀请码加入工作区</button><p style="color:#8492a6;font-size:12px">邀请码只在加入团队时使用，日常登录使用账号和密码。</p></div>';
 }
 function orgMembersBlock(){
   if(!isOrgOwner(AUTH)) return '';
@@ -13896,8 +14008,7 @@ function persist(){
       KB_CHAT_TOMBS:KB_CHAT_TOMBS,
       UPLOAD_TOMBS:UPLOAD_TOMBS,
       REPORT_HISTORY:REPORT_HISTORY,
-      clientUser:AUTH.user,
-      CITY_BASE_PACKAGES:(Object.keys(CITY_BASE_PACKAGES||{}).length?CITY_BASE_PACKAGES:undefined),
+      clientUser:AUTH.user,clientWorkspace:AUTH.projKey,
       OPS_ENT:typeof OPS_ENT!=='undefined'?OPS_ENT:[],
       DELETED_PROJECTS:window.DELETED_PROJECTS||[],
       DELETED_CLUES:window.DELETED_CLUES||[],
@@ -13924,13 +14035,14 @@ function restore(){
   try{
     var raw=localStorage.getItem(LS_KEY);
     if(!raw) return false;
-    var data=_safeSyncSnapshot(JSON.parse(raw));
-    if(data.clientUser!==AUTH.user)return false;
+    var cached=JSON.parse(raw);
+    if(!_workspaceCacheMatches(cached))return false;
+    var data=_activeWorkspaceSnapshot(_safeSyncSnapshot(cached));
     if(data.PROJECTS&&Object.keys(data.PROJECTS).length){
       var topicLocalProjects=PROJECTS;
       PROJECTS=_authFilterProjects(data.PROJECTS);
       Object.keys(PROJECTS).forEach(function(k){PROJECTS[k]=mergeTopicProjectLifecycle(topicLocalProjects[k],PROJECTS[k]);});
-      cur=data.cur||null;
+      cur=PROJECTS[data.cur]?data.cur:AUTH.projKey;
       view=data.view||'setup';
       UPLOADS=_mergeUploads(data.UPLOADS, UPLOADS);
       KB_CONFIRMS=data.KB_CONFIRMS||{};
@@ -14051,6 +14163,17 @@ function restoreFromServer(callback){
               ? raw.huixiaozhao_kb_v1
               : raw;
     if(!srv||!srv.PROJECTS){window._serverSyncLock=false;if(callback)callback(false);return;}
+    // A cookie can be switched in another tab while this GET is pending.
+    if(AUTH.projKey&&!srv.PROJECTS[AUTH.projKey]&&Object.keys(srv.PROJECTS).some(function(key){
+      return srv.PROJECTS[key]&&srv.PROJECTS[key].workspaceId===key;
+    })){
+      window._serverSyncLock=false;
+      if(callback)callback(false);
+      return;
+    }
+    // Keep names for the switcher without retaining other teams' records.
+    if(typeof _rememberWorkspaceLabels==='function')_rememberWorkspaceLabels(srv.ORG_WORKSPACES,srv.PROJECTS);
+    if(typeof _activeWorkspaceSnapshot==='function')srv=_activeWorkspaceSnapshot(srv);
     // Capture the live selection when the response arrives, not when the request
     // started: a user can change direction or page while the network is pending.
     var _userCur=cur,_userTopic=cur&&PROJECTS[cur]?PROJECTS[cur].topic:null,_userView=view;
@@ -14102,8 +14225,7 @@ function restoreFromServer(callback){
     CITY_ACCOUNTS={};
     // 邀请码库：合并服务器与本地，不用裸覆盖（管理端可能同时在生成新码）
     INVITE_CODES={};
-    // 城市基础包指针表：同理合并，不裸覆盖
-    CITY_BASE_PACKAGES = srv.CITY_BASE_PACKAGES || {};
+    CITY_BASE_PACKAGES = {};
     if(srv.RESET_GEN){ RESET_GEN = srv.RESET_GEN; }  // 记住服务端代际,persist时带回
     // 删除墓碑：合并服务端与本地墓碑，并从恢复的数据中过滤已删项目（防复活）
     (function(){
@@ -14225,11 +14347,10 @@ function restoreFromServer(callback){
         });
       }
     }catch(_fd){}
-    // 不盲目用srv.cur（可能指向空项目）：选数据最多的项目
-    var _allK=Object.keys(PROJECTS); var _bestK=null,_bestKC=0;
-    _allK.forEach(function(k){var c=0;(PROJECTS[k].kb||[]).forEach(function(t){c+=(t.known||[]).length;});if(c>_bestKC){_bestKC=c;_bestK=k;}});
-    cur = (_bestK && _bestKC > 0) ? _bestK : (srv.cur&&PROJECTS[srv.cur]?srv.cur:_allK[0]||null);
-    view = (_bestKC > 0) ? 'knowledge' : (srv.view || 'setup');
+    // An empty workspace is still the selected one.
+    cur = AUTH.projKey ? (PROJECTS[AUTH.projKey]?AUTH.projKey:null)
+      : (srv.cur&&PROJECTS[srv.cur]?srv.cur:Object.keys(PROJECTS)[0]||null);
+    view = 'knowledge';
     // Restore the current selection before integrity checks and cache writes,
     // so neither another tab nor this tab briefly receives the server's old route.
     if(_userCur&&PROJECTS[_userCur]){
@@ -14252,7 +14373,7 @@ function restoreFromServer(callback){
       UPLOAD_TOMBS:UPLOAD_TOMBS,OPS_ENT:OPS_ENT,RESET_GEN:RESET_GEN,
       clientUser:AUTH.user,REPORT_HISTORY:typeof REPORT_HISTORY!=='undefined'?REPORT_HISTORY:{},
       syncTs:Date.now()};
-    try{localStorage.setItem(LS_KEY,JSON.stringify(_safeSyncSnapshot(flat)));}catch(_){}
+    try{localStorage.setItem(LS_KEY,JSON.stringify(Object.assign(_safeSyncSnapshot(flat),{clientWorkspace:AUTH.projKey})));}catch(_){}
     try{localStorage.setItem('hxz_uploads',JSON.stringify(_slimUploads()));}catch(_){}
     // 若 Postgres 是旧包装格式，顺手更新成扁平格式
     if(raw.huixiaozhao_kb_v1){
@@ -14277,7 +14398,9 @@ function clearPersist(){
     try{
       if(!AUTH||_authState!=='ready')return;
       var pending=typeof WORKSPACE_SYNC!=='undefined'&&WORKSPACE_SYNC.pending;
-      var body=workspaceSyncCurrent(pending)?pending.body:JSON.stringify(_safeSyncSnapshot(JSON.parse(localStorage.getItem(LS_KEY)||'{}')));
+      // The shared cache may already belong to another tab or workspace.
+      if(!workspaceSyncCurrent(pending))return;
+      var body=pending.body;
       if(navigator.sendBeacon){
         var blob=new Blob([body],{type:'application/json'});
         navigator.sendBeacon('/api/sync', blob);
@@ -14302,8 +14425,9 @@ window.addEventListener('storage', function(e){
       console.log('[sync] skip storage sync: generation/interview in progress');
       return;
     }
-    var data=_safeSyncSnapshot(JSON.parse(e.newValue));
-    if(data.clientUser!==AUTH.user)return;
+    var cached=JSON.parse(e.newValue);
+    if(cached.clientUser!==AUTH.user||typeof _workspaceCacheMatches==='function'&&!_workspaceCacheMatches(cached))return;
+    var data=_safeSyncSnapshot(cached);
     // Cross-tab snapshots are not authoritative for reset generations. Never
     // relabel old business data with this tab's newer server generation.
     if(RESET_GEN&&data.RESET_GEN!==RESET_GEN){
@@ -14317,6 +14441,7 @@ window.addEventListener('storage', function(e){
       return;
     }
     if(!data.PROJECTS) return;
+    if(typeof _activeWorkspaceSnapshot==='function')data=_activeWorkspaceSnapshot(data);
     // 关键修复(周期性闪烁根因)：多开政府端+管理端时，另一标签每次 persist(哪怕只是 5 秒防抖空转、
     // 仅 syncTs 变化、业务数据未变)都会派发 storage 事件，旧逻辑无条件整体覆盖内存 + render() 全量重绘
     // (#root.innerHTML 重建整页)，表现为"页面没操作也周期性自己闪一下/跳动"。
@@ -14411,7 +14536,6 @@ window.addEventListener('storage', function(e){
     KB_UNLOCKED=data.KB_UNLOCKED||{};
 
 
-    if(data.CITY_BASE_PACKAGES) Object.keys(data.CITY_BASE_PACKAGES).forEach(function(ck){ CITY_BASE_PACKAGES[ck]=data.CITY_BASE_PACKAGES[ck]; });
     // KB_CHAT：跨标签同步也必须按会话择优合并，绝不让另一个 tab 的旧内存 persist 回来
     // 冲掉本 tab 刚写入的问答。合并规则见 _mergeKbChat。
     _mergeKbChatTombs(data.KB_CHAT_TOMBS);
@@ -14871,14 +14995,14 @@ var KB_SESSION_IDLE_MS = 6*60*60*1000; // 闲置超过6小时自动开新会话
 /* Chat memory is shared only inside the server-authorized workspace. */
 function _isAuthorizedChatKey(key){
   if(!AUTH||!key||key.indexOf('city:')===0)return false;
-  if(key.indexOf('workspace:')===0)return _authProjectKeys().indexOf(key.slice(10))>=0;
-  return !!_authWorkspaceOf(key);
+  if(key.indexOf('workspace:')===0)return !!AUTH&&key.slice(10)===AUTH.projKey&&_authProjectKeys().indexOf(AUTH.projKey)>=0;
+  return !!AUTH&&!!AUTH.projKey&&_authWorkspaceOf(key)===AUTH.projKey;
 }
 function kbChatKey(key){
   key=key||cur;
   if(key&&key.indexOf('workspace:')===0)return _isAuthorizedChatKey(key)?key:null;
   var workspace=key?_authWorkspaceOf(key):AUTH&&AUTH.projKey;
-  return workspace?'workspace:'+workspace:null;
+  return workspace&&AUTH&&workspace===AUTH.projKey?'workspace:'+workspace:null;
 }
 /* Only legacy project-keyed history with an explicit authorized owner can migrate.
    Ambiguous city-keyed history stays on the server and is never copied to members. */
@@ -18757,11 +18881,12 @@ render();
   window.topbar = function (p) {
     var identity=currentAccountIdentity();
     var label = moduleNames[window.view] || '招商工作区';
+    var workspace = window.AUTH && typeof workspaceDisplayName==='function' ? workspaceDisplayName(AUTH.projKey) : p.city;
     var topic = window.view === 'home' || window.view === 'docking' ? '招商对接工作区' : p.topic;
     return '<header class="topbar client-topbar"><a class="brand-block" href="/" aria-label="慧小招首页">' + avatar(40) +
       '<div><strong>慧小招</strong><span>AI 匹配 · 真人落地</span></div></a>' +
       '<div class="client-context"><span>招商工作区</span><i>/</i><strong>' + escape(label) +
-      '</strong><small title="' + escape(p.org) + '">' + escape(p.city) + ' · <span id="topbarTopic">' + escape(topic) + '</span></small></div>' +
+      '</strong><small title="' + escape(workspace) + '">' + escape(workspace) + ' · <span id="topbarTopic">' + escape(topic) + '</span></small></div>' +
       '<div class="client-top-actions"><a href="/">首页</a><a href="/ops">运营端</a>' +
       '<div class="client-notification"><button class="client-icon-button" type="button" onclick="toggleNotif(event)" aria-label="通知中心">' +
       icon('notification') + '<b id="reminderUnreadBadge"'+(unreadCount()?'':' hidden')+'>' + unreadCount() + '</b></button>' +

@@ -54,6 +54,21 @@ class Conflict(ValueError):
     pass
 
 
+class WorkspaceConflict(Conflict):
+    """The immutable material snapshot belongs to a different report owner."""
+
+
+def _snapshot_key(row):
+    if row is None:
+        return None
+    if hashlib.sha256(row['payload'].encode()).hexdigest() != row['sha256']:
+        raise WorkspaceConflict('workspace materials integrity failure')
+    key = json.loads(row['payload']).get('projectKey')
+    if not isinstance(key, str) or not key.strip():
+        raise WorkspaceConflict('missing report workspace')
+    return key
+
+
 def _text(value, limit=128):
     if not isinstance(value, str) or not value.strip() or len(value) > limit:
         raise ValueError('invalid text')
@@ -240,9 +255,10 @@ class FullStore:
                 if (old['province'], old['city'], bool(old['synthetic']), saved_mode) != (province, city, synthetic, mode):
                     raise Conflict('idempotency payload mismatch')
             else:
-                if not synthetic and mode == 'standard' and self._city_held(c, {
-                        'id': rid, 'tenant': tenant, 'province': province, 'city': city}):
-                    raise Conflict('city has a paused report')
+                if not synthetic and mode == 'standard' and self._workspace_held(c, {
+                        'id': rid, 'tenant': tenant, 'province': province, 'city': city},
+                        (input_context or {}).get('projectKey')):
+                    raise Conflict('workspace has a paused report')
                 c.execute('INSERT INTO full_reports VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                           (rid, tenant, province, city, key, int(synthetic), 'full-v1', definition,
                            'queued', self.clock(), None, None, None, None,
@@ -265,16 +281,18 @@ class FullStore:
                                json.dumps(execution_policy.empty_grants()), '{}',
                                'active', None, now, now))
                 self._event(c, rid, 'created')
-            if context_payload is not None:
-                saved_context = c.execute('SELECT payload FROM full_input_context WHERE report_id=?', (rid,)).fetchone()
-                if saved_context is None:
-                    started = c.execute('SELECT COUNT(*) FROM full_steps WHERE report_id=? AND attempts>0', (rid,)).fetchone()[0]
-                    if started:
-                        raise Conflict('cannot attach workspace materials to a started report')
-                    c.execute('INSERT INTO full_input_context(report_id,payload,sha256) VALUES(?,?,?)',
-                              (rid, context_payload, hashlib.sha256(context_payload.encode()).hexdigest()))
-                # A retry after website commit failure keeps the first complete
-                # snapshot. Later material edits belong to the next report.
+            # A retry after a website commit failure keeps the first complete
+            # snapshot. Never let the same request ID switch its workspace.
+            saved_context = self._context_row(c, rid) if old else None
+            if saved_context is not None:
+                if _snapshot_key(saved_context) != (input_context or {}).get('projectKey'):
+                    raise WorkspaceConflict('report workspace mismatch')
+            elif context_payload is not None:
+                started = c.execute('SELECT COUNT(*) FROM full_steps WHERE report_id=? AND attempts>0', (rid,)).fetchone()[0]
+                if started:
+                    raise WorkspaceConflict('cannot attach workspace materials to a started report')
+                c.execute('INSERT INTO full_input_context(report_id,payload,sha256) VALUES(?,?,?)',
+                          (rid, context_payload, hashlib.sha256(context_payload.encode()).hexdigest()))
         return self.get(tenant, rid) | {'created': not bool(old)}
 
     def _event(self, c, rid, kind, stage=None, part=None, code=None):
@@ -297,11 +315,39 @@ class FullStore:
             result[key] = json.loads(result[key + '_json'])
         return result
 
-    def _city_held(self, c, report):
-        """Caller holds the same serialized transaction as create/claim/pause."""
-        return c.execute('''SELECT 1 FROM full_reports WHERE tenant=? AND province=? AND city=?
-            AND id!=? AND status IN ('paused','pause_requested') LIMIT 1''',
-                         (report['tenant'], report['province'], report['city'], report['id'])).fetchone() is not None
+    @staticmethod
+    def _context_row(c, rid):
+        return c.execute('SELECT payload,sha256 FROM full_input_context WHERE report_id=?', (rid,)).fetchone()
+
+    def report_workspace_key(self, tenant, rid):
+        """Read only the ownership field from the job's original snapshot."""
+        with self.db() as c:
+            row = c.execute('''SELECT ctx.payload,ctx.sha256 FROM full_input_context ctx
+                JOIN full_reports r ON r.id=ctx.report_id WHERE r.id=? AND r.tenant=?''',
+                            (rid, tenant)).fetchone()
+            return _snapshot_key(row)
+
+    def _workspace_held(self, c, report, project_key=None):
+        """Serialize pause, creation and claims without changing legacy IDs."""
+        paused = c.execute('''SELECT id,province,city FROM full_reports WHERE tenant=?
+            AND id!=? AND status IN ('paused','pause_requested')''',
+                           (report['tenant'], report['id'])).fetchall()
+        if not paused:
+            return False
+        if project_key is None:
+            try:
+                project_key = _snapshot_key(self._context_row(c, report['id']))
+            except WorkspaceConflict:
+                return False  # claim() handles corrupt inputs through the normal artifact failure path
+        for other in paused:
+            try:
+                other_key = _snapshot_key(self._context_row(c, other['id']))
+            except WorkspaceConflict:
+                continue
+            if project_key == other_key and (project_key or
+                    (report['province'], report['city']) == (other['province'], other['city'])):
+                return True
+        return False
 
     def _save_policy(self, c, policy):
         policy['control_version'] += 1
@@ -636,7 +682,7 @@ class FullStore:
                     continue
                 policy = self._policy(c, row['report_id'])
                 if policy is not None:
-                    if self._city_held(c, report):
+                    if self._workspace_held(c, report):
                         continue
                     _, limits, usage, reason = self._policy_numbers(c, report, policy)
                     if reason:
@@ -664,7 +710,7 @@ class FullStore:
                           (token, min(now + ttl, deadline), deadline, now, row['id']))
                 c.execute("UPDATE full_reports SET status='running',heartbeat_at=?,failure_code=NULL WHERE id=?", (now, row['report_id']))
                 self._event(c, row['report_id'], 'started', row['stage'], row['part'])
-                context_row = c.execute('SELECT payload,sha256 FROM full_input_context WHERE report_id=?', (row['report_id'],)).fetchone()
+                context_row = self._context_row(c, row['report_id'])
                 input_context = None
                 if context_row:
                     try:

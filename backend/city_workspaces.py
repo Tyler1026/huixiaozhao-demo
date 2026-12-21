@@ -1,4 +1,4 @@
-"""Server-owned city workspace registry; no storage or network at import time."""
+"""One server-owned binding per root. Old city bindings stay in place."""
 import math
 import unicodedata
 from datetime import datetime, timedelta, timezone
@@ -28,7 +28,10 @@ def get_city_workspace(state, city):
         _invalid()
     if city not in registry:
         return None
-    record = registry[city]
+    return _validate_binding(state, city, registry[city])
+
+
+def _validate_binding(state, city, record):
     if (not isinstance(record, dict)
             or any(not isinstance(record.get(field), str) or not record[field].strip()
                    for field in ('projectKey', 'inviteCode'))
@@ -50,6 +53,48 @@ def get_city_workspace(state, city):
     return record
 
 
+def get_org_workspace(state, key):
+    """Read a named institution by its immutable project ID."""
+    registry = state.get('ORG_WORKSPACES', {})
+    if not isinstance(registry, dict):
+        _invalid()
+    if key not in registry:
+        return None
+    record = registry[key]
+    if (not isinstance(record, dict) or record.get('projectKey') != key
+            or any(not isinstance(record.get(field), str) or not record[field].strip()
+                   for field in ('city', 'orgName', 'province'))):
+        _invalid()
+    _validate_binding(state, record['city'], record)
+    project = state['PROJECTS'][key]
+    if project.get('org') != record['orgName'] or project.get('province') != record['province']:
+        _invalid()
+    return record
+
+
+def iter_workspaces(state, *, skip_invalid=False):
+    """Read both registries without migrating or inferring any legacy ownership."""
+    from .auth import AuthError
+    for name, getter in (('CITY_WORKSPACES', get_city_workspace), ('ORG_WORKSPACES', get_org_workspace)):
+        registry = state.get(name, {})
+        if not isinstance(registry, dict):
+            _invalid()
+        for key in registry:
+            try:
+                record = getter(state, key)
+                if name == 'CITY_WORKSPACES':
+                    if record['projectKey'] in (state.get('ORG_WORKSPACES') or {}):
+                        _invalid()
+                    city = key
+                else:
+                    city = record['city']
+            except AuthError:
+                if skip_invalid:
+                    continue
+                raise
+            yield city, record
+
+
 def _region_text(value, suffixes):
     value = unicodedata.normalize('NFKC', value or '').strip()
     return value[:-1] if len(value) > 1 and value[-1] in suffixes else value
@@ -59,21 +104,19 @@ def resolve_city_workspace(state, city, province='', *, project_key=None):
     """Resolve display aliases within a province while preserving workspace IDs."""
     from .auth import AuthError
 
-    registry = state.get('CITY_WORKSPACES', {})
-    if not isinstance(registry, dict):
-        _invalid()
     city_name = _region_text(city, '市')
     province_name = _region_text(province, '省市')
     matches = []
     exact_mismatch = False
-    for label in registry:
+    for label, binding in iter_workspaces(state):
         if _region_text(label, '市') != city_name:
             continue
-        binding = get_city_workspace(state, label)
         saved_province = _region_text(binding['province'], '省市')
         if province_name and saved_province and province_name != saved_province:
-            exact_mismatch |= label == city
+            exact_mismatch |= label == city and 'orgName' not in binding
             continue
+        if project_key is None and 'orgName' in binding:
+            raise AuthError(409, 'city_workspace_ambiguous', '请明确选择目标机构，不能仅凭城市确定工作区')
         if project_key is None or binding['projectKey'] == project_key:
             matches.append((label, binding))
     if project_key is not None and len(matches) != 1:
@@ -103,9 +146,10 @@ def resolve_city_workspace(state, city, province='', *, project_key=None):
 
 
 def canonical_invitation(state, city, code, project_key):
-    """Legacy invitations remain compatible only while no city binding exists."""
-    record = get_city_workspace(state, city)
-    if record is not None and (record['inviteCode'] != code or record['projectKey'] != project_key):
+    """A new institution must never displace the previous city's active code."""
+    record = get_org_workspace(state, project_key) or get_city_workspace(state, city)
+    if record is not None and (record['inviteCode'] != code or record['projectKey'] != project_key
+                               or record.get('city', city) != city):
         from .auth import AuthError
         raise AuthError(400, 'invalid_invite', '邀请码不存在或已失效')
     return record
@@ -126,24 +170,21 @@ def protect_city_sync(incoming, state):
     from .auth import AuthError
     if 'KB_EDITS' in incoming:
         raise AuthError(403, 'protected_field', '资料修订只能通过专用接口修改')
-    if 'CITY_WORKSPACES' in incoming:
+    if 'CITY_WORKSPACES' in incoming or 'ORG_WORKSPACES' in incoming:
         raise AuthError(403, 'protected_field', '城市工作区只能通过专用接口修改')
     if ('RESET_GEN' in incoming and incoming['RESET_GEN'] != state.get('RESET_GEN')
-            or state.get('CITY_WORKSPACES') and incoming.get('RESET_GEN') != state.get('RESET_GEN')):
+            or (state.get('CITY_WORKSPACES') or state.get('ORG_WORKSPACES'))
+            and incoming.get('RESET_GEN') != state.get('RESET_GEN')):
         raise AuthError(403, 'stale_generation', '数据已更新，请刷新后重试')
     if 'REPORT_PUBLICATIONS' in incoming:
         raise AuthError(403, 'protected_field', '发布回执只能由报告服务修改')
-    registry = state.get('CITY_WORKSPACES', {})
-    if not isinstance(registry, dict):
-        _invalid()
-    if registry:
+    if state.get('CITY_WORKSPACES') or state.get('ORG_WORKSPACES'):
         for field in ('PROJECTS', 'REPORTSTATE', 'KB_ITEM_TOMBS', 'CITY_BASE_PACKAGES'):
             if field in incoming and not isinstance(incoming[field], dict):
                 raise AuthError(403, 'invalid_sync', '同步数据格式不正确')
         if 'DELETED_PROJECTS' in incoming and not isinstance(incoming['DELETED_PROJECTS'], list):
             raise AuthError(403, 'invalid_sync', '同步数据格式不正确')
-    for city in registry:
-        record = get_city_workspace(state, city)
+    for city, record in iter_workspaces(state):
         key = record['projectKey']
         if key in (incoming.get('DELETED_PROJECTS') or []):
             raise AuthError(403, 'protected_field', '不能删除城市主工作区')
@@ -154,6 +195,10 @@ def protect_city_sync(incoming, state):
         if isinstance(change, dict) and any(field in change and change[field] != expected
                                             for field, expected in (('id', key), ('workspaceId', key), ('city', city), ('isDemand', False))):
             raise AuthError(403, 'protected_field', '不能更改城市主工作区归属')
+        if 'orgName' in record and isinstance(change, dict) and (
+                change.get('org', record['orgName']) != record['orgName']
+                or change.get('province', record['province']) != record['province']):
+            raise AuthError(403, 'protected_field', '不能通过同步修改机构名称或地区')
         packages = incoming.get('CITY_BASE_PACKAGES')
         saved_packages = state.get('CITY_BASE_PACKAGES') or {}
         if (isinstance(packages, dict) and city in packages

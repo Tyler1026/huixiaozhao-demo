@@ -255,14 +255,15 @@ test('operations overview uses current submitted projects, verification status a
 
 test('operations overview opens only submitted demands and resets only presentation filters', () => {
   const {context, calls} = harness('ops');
-  const submitted = {submitted: true, city: '测试城', demandTitle: 'Keep exact business title'};
+  const submitted = {submitted: true, city: '测试城', workspaceId:'selected-team', demandTitle: 'Keep exact business title'};
   context.PROJECTS = {valid: submitted, internal: {submitted: false, city: 'Other'}};
   context.hxzOpsOpenDemand('missing');
   context.hxzOpsOpenDemand('internal');
   assert.equal(calls.filter(call => call[0] === 'opsGo').length, 0);
   context.hxzOpsOpenDemand('valid');
   assert.equal(context.__opsProjOpen.valid, true);
-  assert.equal(context.__opsCityOpen['测试城'], true);
+  assert.equal(context.__opsCityOpen['selected-team'], true);
+  assert.equal(context.__opsCityOpen['测试城'], undefined);
   assert.deepEqual(context.OPS_UI.demands, {query: '', city: '', status: 'all'});
   assert.equal(context.PROJECTS.valid, submitted);
   assert.equal(submitted.demandTitle, 'Keep exact business title');

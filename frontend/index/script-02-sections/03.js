@@ -3,17 +3,12 @@ var DEMANDS=[];
 /* 目标企业库（管理端录入，跨端同步供政府端产业链图谱关联展示） */
 var OPS_ENT=OPS_ENT||[];
 
-/* 【2026-09-29】城市基础包：{城市名: 权威projKey}，轻量指针表，不冗余存数据。
-   权威projKey下 kb[].known[] 里 nature==='base' 的条目才是"基础城市包"内容
-   （14-Agent流水线首轮产出），其余 nature（support/interview/fix）是各工作区
-   自己的补充材料，永远不共享、不进这份指针指向的引用。
-   新工作区不复制这234条到自己的kb里——展示时实时读取本函数，真正共享引用，
-   而不是创建时拷贝一份快照（快照会在源头更新后过期）。 */
+/* 历史城市指针只用于兼容存储。基础资料可能由机构上传材料生成，只读本工作区。 */
 var CITY_BASE_PACKAGES=CITY_BASE_PACKAGES||{};
-function getCityBasePackage(city){
-  var authorityKey=CITY_BASE_PACKAGES[city];
-  var authority=authorityKey&&PROJECTS[authorityKey];
-  if(!authority||!Array.isArray(authority.kb)) return null; // 该城市尚无基础包，调用方应展示真正的空，不是占位假文本
+function getCityBasePackage(city,projectKey){
+  var root=AUTH&&AUTH.projKey,authority=root&&PROJECTS[root];
+  if(!root||_authWorkspaceOf(projectKey||cur)!==root||!authority||authority.city!==city||
+     (authority.workspaceId&&authority.workspaceId!==root)||!Array.isArray(authority.kb))return null;
   // 【2026-09-29】权威工作区的 kb 可能带额外的非标准主题（如"数据边界与缺口"
   // "产业分析AI问答"——运营过程中追加的，不是14-Agent首轮固定产出的4个标准
   // 分区）。之前这里对全部主题做 map，导致这些额外主题（即使 known 是空数组）
@@ -25,7 +20,7 @@ function getCityBasePackage(city){
     var baseKnown=(topic.known||[]).filter(function(it){
       return it&&typeof it==='object'&&it.nature==='base';
     });
-    return {icon:topic.icon,t:topic.t,sub:topic.sub,tag:topic.tag,known:baseKnown};
+    return {icon:topic.icon,t:topic.t,sub:topic.sub,tag:topic.tag,known:JSON.parse(JSON.stringify(baseKnown))};
   });
 }
 
@@ -171,7 +166,7 @@ function _safeProfiles(profiles){
 }
 function _safeSyncSnapshot(raw){
   var data=Object.assign({},raw||{});
-  ['KB_EDITS','USER_PROFILES','CITY_ACCOUNTS','INVITE_CODES','CITY_WORKSPACES','ACCOUNTS','AUTH','auth','password','pwd','token'].forEach(function(k){delete data[k];});
+  ['KB_EDITS','USER_PROFILES','CITY_ACCOUNTS','INVITE_CODES','CITY_WORKSPACES','ORG_WORKSPACES','CITY_BASE_PACKAGES','clientWorkspace','ACCOUNTS','AUTH','auth','password','pwd','token'].forEach(function(k){delete data[k];});
   if(data.REPORTSTATE){data.REPORTSTATE=Object.assign({},data.REPORTSTATE);Object.keys(data.REPORTSTATE).forEach(function(key){var state=Object.assign({},data.REPORTSTATE[key]);Object.keys(state).forEach(function(field){if(/^chain/.test(field)||field==='pendingChainSaves')delete state[field];});data.REPORTSTATE[key]=state;});}
   if(data.PROJECTS){data.PROJECTS=Object.assign({},data.PROJECTS);Object.keys(data.PROJECTS).forEach(function(key){data.PROJECTS[key]=Object.assign({},data.PROJECTS[key]);delete data.PROJECTS[key].segmentLevels;});}
   if(data.huixiaozhao_kb_v1)data.huixiaozhao_kb_v1=_safeSyncSnapshot(data.huixiaozhao_kb_v1);
@@ -180,7 +175,14 @@ function _safeSyncSnapshot(raw){
 function saveAuth(){try{localStorage.removeItem('hxz_auth');}catch(_){} }
 function _purgeAuthCache(){
   saveAuth();
-  try{var raw=localStorage.getItem('huixiaozhao_kb_v1');if(raw)localStorage.setItem('huixiaozhao_kb_v1',JSON.stringify(_safeSyncSnapshot(JSON.parse(raw))));}catch(_){}
+  try{
+    var raw=localStorage.getItem('huixiaozhao_kb_v1');
+    if(raw){
+      var cached=JSON.parse(raw),clean=_safeSyncSnapshot(cached);
+      if(cached.clientWorkspace)clean.clientWorkspace=cached.clientWorkspace;
+      localStorage.setItem('huixiaozhao_kb_v1',JSON.stringify(clean));
+    }
+  }catch(_){}
 }
 function _authResetView(){
   if(typeof resetSubmittedDemandAccess==='function')resetSubmittedDemandAccess();
@@ -197,7 +199,10 @@ function _authResetView(){
   if(window._syncTimer){clearTimeout(window._syncTimer);window._syncTimer=null;}
   window._serverSyncLock=false;window._verifyInProgress=false;window._reportGenerating=false;
   window.DELETED_PROJECTS=[];window.DELETED_CLUES=[];window.__lastSyncFp=null;
-  cur=null;view='login';
+  cur=null;view='login';curKb=null;curDemand=null;curSub=null;detailOpen=false;detailData=null;
+  ['dlReportModal','summaryModalWrap','modalLayer','conflictModal','kbConflictPanel'].forEach(function(id){
+    var node=typeof document!=='undefined'&&document.getElementById&&document.getElementById(id);if(node&&node.remove)node.remove();
+  });
   if(typeof render==='function'){render._restored=false;render._routed=false;render._serverSynced=false;}
   try{['huixiaozhao_kb_v1','hxz_uploads','hxz_reportstate','hxz_report_history','hxz_rpt_history','hxz_auth','HXZ_UPLOAD_TOMBS','HXZ_KBCHAT_TOMBS','hxz_subproj'].forEach(function(k){localStorage.removeItem(k);});}catch(_){}
 }
@@ -208,6 +213,8 @@ function _authAccept(auth){
   try{var selection=JSON.parse(localStorage.getItem('hxz_kb_selection_v1')||'{}');if(selection.user&&selection.user!==auth.user)localStorage.removeItem('hxz_kb_selection_v1');}catch(_){localStorage.removeItem('hxz_kb_selection_v1');}
   _authEpoch++;_authResetView();
   AUTH={user:auth.user,city:auth.city||'',projKey:auth.projKey||null,projectKeys:keys,role:auth.role||'member',scope:auth.scope||'user',who:auth.who||auth.user,org:auth.org||'',resident:!!auth.resident};
+  AUTH.workspaceLabels=Object.create(null);
+  if(auth.workspaceLabels)_rememberWorkspaceLabels(auth.workspaceLabels);
   _authState='ready';_authError='';cur=AUTH.projKey;view='knowledge';saveAuth();
   return AUTH;
 }
@@ -290,13 +297,69 @@ function logout(){
 function _authProjectKeys(){return AUTH&&Array.isArray(AUTH.projectKeys)?AUTH.projectKeys:[];}
 function _authWorkspaceOf(key){
   var keys=_authProjectKeys(),p=PROJECTS[key];
-  if(keys.indexOf(key)>=0)return key;
+  if(keys.indexOf(key)>=0)return key===AUTH.projKey||p?key:null;
   return p&&keys.indexOf(p.workspaceId)>=0?p.workspaceId:null;
 }
 function _authFilterProjects(projects){
-  var filtered={},keys=_authProjectKeys();
-  Object.keys(projects||{}).forEach(function(k){var p=projects[k];if(p&&(keys.indexOf(k)>=0||keys.indexOf(p.workspaceId)>=0))filtered[k]=p;});
+  var filtered={},root=AUTH&&AUTH.projKey,keys=_authProjectKeys();
+  if(!root||keys.indexOf(root)<0)return filtered;
+  Object.keys(projects||{}).forEach(function(k){
+    var p=projects[k];
+    if(p&&(k===root?(!p.workspaceId||p.workspaceId===root):keys.indexOf(k)<0&&p.workspaceId===root))filtered[k]=p;
+  });
   return filtered;
+}
+function _rememberWorkspaceLabels(labels,projects){
+  if(!AUTH.workspaceLabels)AUTH.workspaceLabels=Object.create(null);
+  _authProjectKeys().forEach(function(key){
+    var label=labels&&labels[key],p=projects&&projects[key],saved=AUTH.workspaceLabels[key]||{};
+    AUTH.workspaceLabels[key]={city:label&&label.city||saved.city||p&&p.city||'',
+      orgName:label&&label.orgName||saved.orgName||p&&p.org||''};
+  });
+}
+function workspaceDisplayName(key){
+  var label=AUTH&&AUTH.workspaceLabels&&AUTH.workspaceLabels[key]||{},p=PROJECTS[key]||{};
+  var city=label.city||p.city||'',org=label.orgName||p.org||'';
+  return (city&&org&&city!==org?city+' · '+org:org||city)||'工作区';
+}
+// Older servers return the union of memberships. Keep only the selected
+// root and its explicit children in live data and subsequent snapshots.
+function _activeWorkspaceSnapshot(data){
+  if(!AUTH||!AUTH.projKey)return data;
+  var root=AUTH.projKey,scoped=Object.assign({},data),projects=_authFilterProjects(data.PROJECTS);
+  var ids=new Set(Object.keys(projects));
+  function select(map,include){
+    var result={};Object.keys(map||{}).forEach(function(key){if(include(key))result[key]=map[key];});
+    return result;
+  }
+  function project(key){return ids.has(key);}
+  function chat(key){return key==='workspace:'+root||project(key);}
+  scoped.PROJECTS=projects;
+  if(!project(scoped.cur))scoped.cur=root;
+  ['KB_EDITS','REPORTSTATE','REPORT_HISTORY','UPLOADS','KB_FILE_CHUNKS','KB_CONFIRMS','KB_CONFIRM_TOMBS','KB_ITEM_TOMBS','KB_UNLOCKED','PENDING_CONFIRMS','DOCK_LOGS'].forEach(function(field){
+    if(data[field])scoped[field]=select(data[field],project);
+  });
+  if(data.KB_CHAT)scoped.KB_CHAT=select(data.KB_CHAT,chat);
+  if(data.KB_CHAT_TOMBS)scoped.KB_CHAT_TOMBS=select(data.KB_CHAT_TOMBS,function(key){return chat(key.split('::')[0]);});
+  if(data.UPLOAD_TOMBS)scoped.UPLOAD_TOMBS=select(data.UPLOAD_TOMBS,function(key){return project(key.split('::')[0]);});
+  if(data.DEMANDS)scoped.DEMANDS=data.DEMANDS.filter(function(d){
+    if(!d)return false;
+    if(d.projKey||d.projectKey)return project(d.projKey||d.projectKey)&&(!d.projectKey||!d.projKey||d.projKey===d.projectKey);
+    return project(d.id)||typeof d.id==='string'&&d.id[0]==='d'&&project(d.id.slice(1));
+  });
+  if(data.DELETED_PROJECTS)scoped.DELETED_PROJECTS=data.DELETED_PROJECTS.filter(function(key){return project(key)||_authWorkspaceOf(key)===root;});
+  if(data.DELETED_CLUES)scoped.DELETED_CLUES=data.DELETED_CLUES.filter(function(key){return project(key.split('::')[0]);});
+  delete scoped.CITY_BASE_PACKAGES;
+  return scoped;
+}
+function _workspaceCacheMatches(data){
+  if(!AUTH||!data||data.clientUser!==AUTH.user)return false;
+  if(data.clientWorkspace!==undefined)return data.clientWorkspace===AUTH.projKey;
+  // A legacy single-team cache may have no marker. Do not admit another root.
+  return _authProjectKeys().length===1&&!Object.keys(data.PROJECTS||{}).some(function(key){
+    var p=data.PROJECTS[key];
+    return key!==AUTH.projKey&&p&&p.workspaceId!==AUTH.projKey;
+  });
 }
 /* A new direction inherits its selected parent's workspace, including in the admin UI. */
 function _projectWorkspaceId(parentKey){
@@ -311,12 +374,42 @@ function _authReadSync(response){
   if(response.ok===false)throw new Error('工作区暂时不可用');
   return response.json();
 }
-function _authWorkspaceChanged(auth){_authAccept(auth);var epoch=_authEpoch;return new Promise(function(resolve){restoreFromServer(function(ok){if(epoch!==_authEpoch){resolve(false);return;}render._routed=true;render._restored=true;render._serverSynced=!!ok;cur=AUTH&&AUTH.projKey;view='knowledge';render();resolve(ok);});});}
+function _authWorkspaceChanged(auth){
+  if(!auth||auth.user!==AUTH.user||!auth.projKey)throw new Error('工作区授权响应不完整，请重新登录确认');
+  _authAccept(auth);
+  var epoch=_authEpoch,root=document.getElementById('root');
+  if(root)root.textContent='正在加载工作区…';
+  return new Promise(function(resolve){
+    var request=restoreFromServer(function(ok){
+      if(epoch!==_authEpoch){resolve(false);return;}
+      render._routed=true;render._restored=true;render._serverSynced=!!ok;
+      cur=AUTH.projKey;view='knowledge';render();resolve(ok);
+    });
+    // Superseded reads intentionally skip the callback. Release the switch lock too.
+    if(request&&typeof request.then==='function')request.then(function(){resolve(false);},function(){resolve(false);});
+  });
+}
+async function _changeAfterSave(action){
+  if(window._reportGenerating||window._verifyInProgress||window._interviewState&&window._interviewState.active)
+    throw new Error('当前工作区还有进行中的操作，请完成后再切换');
+  var pending=typeof WORKSPACE_SYNC!=='undefined'&&WORKSPACE_SYNC.pending;
+  if(pending&&(!await workspaceSyncSend(pending)||WORKSPACE_SYNC.pending))
+    throw new Error('当前工作区的更改尚未保存，请重试保存后再切换');
+  return action();
+}
 function switchAuthWorkspace(key){
   if(!AUTH||_authProjectKeys().indexOf(key)<0){toast('没有该工作区权限');return Promise.resolve(false);}
   if(switchAuthWorkspace._pending)return switchAuthWorkspace._pending;
+  if(key===AUTH.projKey)return Promise.resolve(true);
+  if(typeof joinWorkspace==='function'&&joinWorkspace._inFlight)return Promise.resolve(false);
   var switchEpoch=_authEpoch;
-  switchAuthWorkspace._pending=_authJson('/api/auth/workspace',{projKey:key}).then(function(data){if(switchEpoch!==_authEpoch)throw new Error('会话已变化，请重新登录');return _authWorkspaceChanged(data.auth);}).catch(function(error){toast(error.message);return false;}).then(function(ok){switchAuthWorkspace._pending=null;return ok;});
+  switchAuthWorkspace._pending=_changeAfterSave(function(){
+    if(switchEpoch!==_authEpoch)throw new Error('会话已变化，请重新登录');
+    return _authJson('/api/auth/workspace',{projKey:key});
+  }).then(function(data){
+    if(switchEpoch!==_authEpoch||!data.auth||data.auth.projKey!==key)throw new Error('工作区响应不匹配，请重新登录确认');
+    return _authWorkspaceChanged(data.auth);
+  }).catch(function(error){toast(error.message);return false;}).then(function(ok){switchAuthWorkspace._pending=null;return ok;});
   return switchAuthWorkspace._pending;
 }
 loadAuth();
@@ -324,7 +417,7 @@ loadAuth();
 var REPORTSTATE={};
 function rs(){var k=cur;if(!REPORTSTATE[k])REPORTSTATE[k]={ver:1,finalized:false,patches:[],edits:{}};return REPORTSTATE[k];}
 function P(){return cur&&PROJECTS[cur]||{}}
-/* 政府端账号按城市独立：返回当前登录城市（cur所在城市）的项目key列表 */
+/* 仅列出当前机构的项目。 */
 function cityKeys(){
   return Object.keys(PROJECTS).filter(function(k){return AUTH&&_authWorkspaceOf(k)===AUTH.projKey;});
 }

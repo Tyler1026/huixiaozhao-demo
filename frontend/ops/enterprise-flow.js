@@ -51,12 +51,14 @@ function opsEnterpriseEventHtml(event){
     (event.note?'<p>'+_authEscape(event.note)+'</p>':'')+(event.evidence?'<p>核验依据　'+_authEscape(event.evidence)+'</p>':'')+'</li>';
 }
 function opsEnterpriseLinkHtml(link){
+  var project=typeof PROJECTS!=='undefined'&&PROJECTS[link.projectKey];
+  var park=project&&typeof opsOrgWorkspace==='function'&&opsOrgWorkspace(project.workspaceId||link.projectKey);
   var events=Array.isArray(link.events)?link.events.filter(Boolean):[];
   var meta=[opsEnterpriseOrigin(link),link.stageName,link.owner?'负责人 '+link.owner:'',Number(link.contactCount||0)+' 条跟进'].filter(Boolean);
   var status=link.verificationStatus==='completed'?'已反馈 · '+opsEnterpriseVerdict(link):opsEnterpriseVerdict(link);
   var action=_authEscape('opsEnterpriseOpenProject('+JSON.stringify(link.projectKey)+','+JSON.stringify(link.clueId)+')');
   return '<section class="ent-flow-link">'+
-    '<div class="ent-flow-title"><strong>'+_authEscape([link.city,link.demandTitle].filter(Boolean).join(' · '))+'</strong>'+
+    '<div class="ent-flow-title"><strong>'+_authEscape([link.city,park&&park.orgName,link.demandTitle].filter(Boolean).join(' · '))+'</strong>'+
     '<button class="ent-flow-open" onclick="'+action+'">查看项目 ↗</button></div>'+
     '<div class="ent-flow-meta">'+_authEscape(meta.join(' · '))+'</div>'+
     '<span class="ent-flow-status'+(link.verificationStatus==='completed'?' is-complete':'')+'">'+_authEscape(status)+'</span>'+
@@ -77,7 +79,7 @@ function opsEnterpriseOpenProject(key,clueId){
   OPS_UI.demands.query=p.demandTitle||p.topic||'';OPS_UI.demands.city=p.city||'';OPS_UI.demands.status='all';
   if(!window.__opsProjOpen)window.__opsProjOpen=Object.create(null);
   if(!window.__opsCityOpen)window.__opsCityOpen=Object.create(null);
-  window.__opsProjOpen[key]=true;window.__opsCityOpen[p.city]=true;opsGo('demands');
+  window.__opsProjOpen[key]=true;window.__opsCityOpen[p.workspaceId||key]=true;opsGo('demands');
   var focus=document.getElementById('verification-status-'+key+'-'+clueId);
   if(!focus&&document.querySelectorAll)focus=Array.from(document.querySelectorAll('[data-demand-project-key]')).find(function(row){return row.getAttribute('data-demand-project-key')===key;});
   if(focus&&focus.scrollIntoView)focus.scrollIntoView({block:'center'});
