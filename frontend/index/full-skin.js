@@ -72,11 +72,12 @@
   window.topbar = function (p) {
     var identity=currentAccountIdentity();
     var label = moduleNames[window.view] || '招商工作区';
+    var workspace = window.AUTH && typeof workspaceDisplayName==='function' ? workspaceDisplayName(AUTH.projKey) : p.city;
     var topic = window.view === 'home' || window.view === 'docking' ? '招商对接工作区' : p.topic;
     return '<header class="topbar client-topbar"><a class="brand-block" href="/" aria-label="慧小招首页">' + avatar(40) +
       '<div><strong>慧小招</strong><span>AI 匹配 · 真人落地</span></div></a>' +
       '<div class="client-context"><span>招商工作区</span><i>/</i><strong>' + escape(label) +
-      '</strong><small title="' + escape(p.org) + '">' + escape(p.city) + ' · <span id="topbarTopic">' + escape(topic) + '</span></small></div>' +
+      '</strong><small title="' + escape(workspace) + '">' + escape(workspace) + ' · <span id="topbarTopic">' + escape(topic) + '</span></small></div>' +
       '<div class="client-top-actions"><a href="/">首页</a><a href="/ops">运营端</a>' +
       '<div class="client-notification"><button class="client-icon-button" type="button" onclick="toggleNotif(event)" aria-label="通知中心">' +
       icon('notification') + '<b id="reminderUnreadBadge"'+(unreadCount()?'':' hidden')+'>' + unreadCount() + '</b></button>' +

@@ -192,8 +192,9 @@ function opsAction(id){
 }
 function doArrangeDock(id){
   var d=DEMANDS.find(function(x){return x.id===id});if(!d)return;
+  if(!d.projKey||!PROJECTS[d.projKey]||PROJECTS[d.projKey].city!==d.city){toast('请先核对该需求所属的工作区');return;}
   var contact=(d.gov.split('·')[1]||d.gov)+' / 待确认';
-  var exist=DOCK_ITEMS.find(function(k){return d.projKey?k.projKey===d.projKey:k.city===d.city&&k.topic===d.topic;});
+  var exist=DOCK_ITEMS.find(function(k){return k.projKey===d.projKey;});
   if(exist){exist.stage='对接中';exist.next='本周实地走访 + 政企座谈';}
   else{DOCK_ITEMS.unshift({id:'k'+Date.now(),projKey:d.projKey||null,city:d.city,topic:d.topic,company:(d.clues+' 家脱敏候选企业'),stage:'对接中',contact:contact,next:'本周实地走访 + 政企座谈'});}
   d.arranged=true;
@@ -509,17 +510,18 @@ function opsVerify(i){
 function doVerify(i){
   var r=RESOURCES[i];if(!r)return;
   var d=matchDemand();
+  if(!d||!d.projKey||!PROJECTS[d.projKey]||PROJECTS[d.projKey].city!==d.city){toast('请先核对该需求所属的工作区');return;}
   r.verify='ok';
   d.res='matched';d.resLabel='已匹配';d.clues=(d.clues||0)+1;
   d.note='「'+r.alias+'」经人工核验通过，已进入对接流程。';
   // 进对接看板"匹配中"（去重）
-  if(!DOCK_ITEMS.some(function(k){return k.company===r.alias&&(d.projKey?k.projKey===d.projKey:k.city===d.city&&k.topic===d.topic)})){
+  if(!DOCK_ITEMS.some(function(k){return k.company===r.alias&&(k.projKey===d.projKey)})){
     DOCK_ITEMS.unshift({id:'k'+Date.now(),projKey:d.projKey||null,city:d.city,topic:d.topic,company:r.alias,stage:'匹配中',contact:d.gov.split('·')[1]||d.gov+' / 待确认',next:'核验决策层触达，安排走访'});
   }
   // 漏斗 match+1
   var f=CITY_FUNNEL.find(function(x){return x.city===d.city});if(f)f.match++;
   // 【回传政府端】给对应城市干部推一条通知（黄金演示动线第4步）
-  var pk=d.projKey&&PROJECTS[d.projKey]&&PROJECTS[d.projKey].city===d.city?d.projKey:projKeyByCityTopic(d.city,d.topic);
+  var pk=d.projKey;
   NOTIFS.unshift({id:'n'+Date.now(),type:'状态变化',icon:'🔵',proj:pk,title:d.topic+' · 资源端已反馈',desc:'资源端核验通过 1 家脱敏候选企业（'+r.alias+'），已进入对接流程，建议准备承接材料。',time:'刚刚',read:false});
   closeModal();render();
   toast('已记录核验结论：'+r.alias+' 通过，进入对接看板，并已通知政府端');

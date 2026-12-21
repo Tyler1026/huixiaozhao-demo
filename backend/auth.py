@@ -20,7 +20,7 @@ import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from http.cookies import CookieError, SimpleCookie
-from .city_workspaces import canonical_invitation, get_city_workspace, membership_role
+from .city_workspaces import canonical_invitation, get_org_workspace, membership_role
 
 SESSION_COOKIE_NAME = 'hxz_session'
 SESSION_TTL_SECONDS = 7 * 24 * 60 * 60
@@ -255,7 +255,8 @@ def _invitation(body, state, now):
 
 def validate_invite(body, state, *, now=None):
     _, invite = _invitation(_body(body), state, _now(now))
-    return {'ok': True, 'city': invite['city']}
+    org = get_org_workspace(state, invite['projKey'])
+    return {'ok': True, 'city': invite['city'], **({'orgName': org['orgName']} if org else {})}
 
 
 def _record_use(invite, username, now):
@@ -312,18 +313,29 @@ def _cookie_token(headers, token, *, scope=None):
         return None
 
 
-def _principal(username, record, active_project):
+def _principal(username, record, active_project, state):
     memberships = _memberships(record)
     member = memberships.get(active_project, {})
     city = member.get('city', record.get('city'))
     name = record.get('name') or record.get('who')
-    return {'user': username, 'scope': 'project',
+    principal = {'user': username, 'scope': 'project',
             'role': memberships[active_project]['role'] if active_project in memberships else 'member',
             'projKey': active_project, 'projectKeys': sorted(memberships),
             'city': city if isinstance(city, str) else None,
             'resident': bool(record.get('resident')),
             'who': name if isinstance(name, str) else username,
             'org': record.get('org') if isinstance(record.get('org'), str) else ''}
+    if any(key in (state.get('ORG_WORKSPACES') or {}) for key in memberships):
+        # Only the labels are needed to switch. Business data is read again
+        # under the newly selected membership after switch_workspace commits.
+        labels = {}
+        for key in memberships:
+            org = get_org_workspace(state, key)
+            project = (state.get('PROJECTS') or {}).get(key) or {}
+            labels[key] = {'city': org['city'] if org else project.get('city', ''),
+                           'orgName': org['orgName'] if org else project.get('org', '')}
+        principal['workspaceLabels'] = labels
+    return principal
 
 
 def _admin_principal(config):
@@ -375,7 +387,7 @@ def resolve_principal(headers, state, admin_config=None, *, token=None, now=None
         return None
     if active not in memberships and (active is not None or memberships):
         return None
-    return _principal(username, record, active)
+    return _principal(username, record, active, state)
 
 
 def require_session(headers, state, admin_config=None, *, token=None, now=None, cookie_scope=None):
@@ -411,7 +423,7 @@ def _new_session(state, username, record, source, now, admin_config=None):
     else:
         entry['active_projKey'] = _default_project(record, _memberships(record))
         entry['credential_fingerprint'] = _credential_fingerprint(record)
-        principal = _principal(username, record, entry['active_projKey'])
+        principal = _principal(username, record, entry['active_projKey'], state)
         profile = safe_profile(record, username)
     sessions[digest] = entry
     return {'ok': True, 'auth': principal, 'profile': profile,
@@ -516,7 +528,7 @@ def join(body, session, *, headers=None, token=None, admin_config=None, now=None
     role = membership_role(state, invite['city'], code, key, principal['user'], _role(invite.get('role')))
     memberships.setdefault(key, {'role': role, 'joinedAt': int(now * 1000),
                                  'inviteCode': code, 'city': invite['city']})
-    if get_city_workspace(state, invite['city']) is not None:
+    if canonical_invitation(state, invite['city'], code, key) is not None:
         memberships[key]['role'] = role
     record['memberships'] = memberships
     if not _project_key(record.get('projKey')):
@@ -524,7 +536,7 @@ def join(body, session, *, headers=None, token=None, admin_config=None, now=None
     stored['active_projKey'] = key
     _record_use(invite, principal['user'], now)
     _commit(session, state)
-    return {'ok': True, 'auth': _principal(principal['user'], record, key),
+    return {'ok': True, 'auth': _principal(principal['user'], record, key, state),
             'profile': safe_profile(record, principal['user'])}
 
 
@@ -536,7 +548,7 @@ def switch_workspace(body, session, *, headers=None, token=None, admin_config=No
         raise AuthError(403, 'workspace_forbidden', '没有该工作区的访问权限')
     stored['active_projKey'] = key
     _commit(session, state)
-    return {'ok': True, 'auth': _principal(principal['user'], record, key),
+    return {'ok': True, 'auth': _principal(principal['user'], record, key, state),
             'profile': safe_profile(record, principal['user'])}
 
 

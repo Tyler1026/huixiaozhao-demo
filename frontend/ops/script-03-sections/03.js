@@ -98,7 +98,7 @@ function _rrFlushOutbox(){
       if(!state||typeof state!=='object') throw new Error('invalid-receipt');
       var receipt=(state.REPORT_REQUESTS||[]).find(function(r){return r.id===id;});
       if(receipt&&['pending','running','pause_requested','paused','failed','done','cancelled'].indexOf(receipt.status)<0) throw new Error('invalid-receipt-state');
-      if(receipt&&(receipt.city!==request.city||receipt.province!==request.province)){
+      if(receipt&&(receipt.city!==request.city||receipt.province!==request.province||request.projectKey&&rrWorkspaceKey(receipt)!==request.projectKey)){
         var conflict=new Error('任务标识冲突，请刷新后检查申请');conflict.blocked=true;throw conflict;
       }
       return receipt;
@@ -126,7 +126,7 @@ function _rrFlushOutbox(){
       _rrMergeRequests([receipt]);
       delete _rrOutbox[id];_rrSaveOutbox();
       var label={pending:'排队中',running:'研判进行中',pause_requested:'正在暂停',paused:'已暂停，待管理员处理',done:'已完成',failed:'生成失败，需检查执行器',cancelled:'已取消'};
-      toast('「'+request.city+'」申请已确认保存，当前状态：'+label[receipt.status]);
+      toast('「'+rrWorkspaceName(request)+'」申请已确认保存，当前状态：'+label[receipt.status]);
     }).catch(function(error){
       entry.nextAt=Date.now()+(entry.attempts===1?30000:120000);
       entry.blocked=!!error.blocked;
@@ -144,20 +144,47 @@ function _rrDiscardBlocked(id){
   if(!_rrOutbox[id]||!_rrOutbox[id].blocked) return;
   delete _rrOutbox[id];_rrSaveOutbox();render();
 }
+function rrWorkspaceKey(row){return row.projectKey||row.targetWorkspaceKey||null;}
+function rrWorkspaceName(row){
+  var key=rrWorkspaceKey(row)||row.account,org=typeof opsOrgWorkspace==='function'&&opsOrgWorkspace(key);
+  if(org)return opsWorkspaceLabel(org);
+  var legacy=key&&typeof opsWorkspace==='function'&&opsWorkspace(row.city,key);
+  return legacy?row.city+' · 地区主工作区 · '+key:row.city;
+}
+function rrSelectWorkspace(key){
+  var workspace=opsWorkspaceList().find(function(w){return w.projectKey===key;});
+  $('#rrCity').value=workspace?workspace.city:'';
+  $('#rrProv').value=workspace?workspace.province||'':'';
+}
+function rrRegion(value,suffix){
+  var text=String(value||'').normalize('NFKC').trim();
+  return text.length>1&&suffix.includes(text.slice(-1))?text.slice(0,-1):text;
+}
 function submitReportRequest(){
   if(!_rrAdminReady()){toast('请先登录管理员账号');return;}
   var city=($('#rrCity')&&$('#rrCity').value||'').trim();
   var prov=($('#rrProv')&&$('#rrProv').value||'').trim();
   if(!city||!prov){toast('请填写省份和城市');return;}
-  if(REPORT_REQUESTS.concat(_rrOutboxRows()).some(function(r){return !r.submissionBlocked&&r.city===city&&['pending','running','pause_requested','paused'].indexOf(r.status)>=0;})){
-    toast(city+' 已有进行中的申请');return;
+  var selector=typeof opsWorkspaceList==='function'&&$('#rrWorkspace');
+  var key=selector&&selector.value||null;
+  var matches=typeof opsWorkspaceList==='function'?opsWorkspaceList().filter(function(w){
+    return rrRegion(w.city,'市')===rrRegion(city,'市')&&(!w.province||rrRegion(w.province,'省市')===rrRegion(prov,'省市'));
+  }):[];
+  var target=matches.find(function(w){return w.projectKey===key;});
+  if(!target&&(matches.length||key)){toast('请明确选择与省市对应的目标工作区');return;}
+  if(target){city=target.city;prov=target.province||prov;}
+  if(REPORT_REQUESTS.concat(_rrOutboxRows()).some(function(r){
+    if(r.submissionBlocked||['pending','running','pause_requested','paused'].indexOf(r.status)<0)return false;
+    return key?rrWorkspaceKey(r)===key:!rrWorkspaceKey(r)&&r.city===city&&r.province===prov;
+  })){
+    toast((target?opsWorkspaceLabel(target):city)+' 已有进行中的申请');return;
   }
   var id='rr'+Date.now().toString(36)+Math.random().toString(36).slice(2,10);
   _rrOutbox[id]={request:{id:id,city:city,province:prov,
-    mode:'standard',status:'pending',by:'管理端·周总',ts:Date.now(),doneTs:null,projectKey:null,chunks:0},
+    mode:'standard',status:'pending',by:'管理端·周总',ts:Date.now(),doneTs:null,projectKey:key,chunks:0},
     generation:typeof RESET_GEN!=='undefined'?RESET_GEN:null,attempts:0,nextAt:0};
   if(!_rrSaveOutbox()){delete _rrOutbox[id];toast('浏览器无法保留申请，请检查本地存储后重试');return;}
-  toast('正在确认「'+city+'」申请；网络中断时会保留申请并自动重试');render();
+  toast('正在确认「'+(target?opsWorkspaceLabel(target):city)+'」申请；网络中断时会保留申请并自动重试');render();
   return _rrFlushOutbox();
 }
 /* 管理端「推送到 RAG」按钮：独立云端服务消费发布请求，
@@ -174,7 +201,7 @@ function pushReportToRag(reqId,btn){
       if(res&&res.ok&&res.id===reqId&&res.city===city){
         var loc=REPORT_REQUESTS.find(function(r){return r.id===res.id;});
         if(loc){loc.pushRequested=true;loc.pushed=!!res.pushed;}
-        toast(res.pushed?'「'+city+'」报告已推送':'已提交「'+city+'」推送请求');
+        toast(res.pushed?'「'+rrWorkspaceName(request)+'」报告已推送':'已提交「'+rrWorkspaceName(request)+'」推送请求');
         render();
       }else{
         if(btn){btn.disabled=false;btn.innerHTML='<span data-ops-icon="upload" data-ops-icon-size="16"></span> 推送到 RAG';if(typeof opsDecorateBrand==='function')opsDecorateBrand(btn);}

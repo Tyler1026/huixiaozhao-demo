@@ -84,7 +84,7 @@ function restore(){
 // A server reset starts a new data generation. Never merge earlier local data into it.
 function _acceptServerGeneration(srv){
   if(!srv.RESET_GEN||srv.RESET_GEN===RESET_GEN)return false;
-  ['PROJECTS','UPLOADS','KB_CONFIRMS','KB_CONFIRM_TOMBS','KB_ITEM_TOMBS','KB_FILE_CHUNKS','KB_UNLOCKED','REPORTSTATE','REPORT_HISTORY','PENDING_CONFIRMS','DOCK_LOGS','KB_CHAT','KB_CHAT_TOMBS','UPLOAD_TOMBS','CITY_BASE_PACKAGES','CITY_WORKSPACES','SUBPROJ'].forEach(function(key){if(typeof window[key]!=='undefined')window[key]={};});
+  ['PROJECTS','UPLOADS','KB_CONFIRMS','KB_CONFIRM_TOMBS','KB_ITEM_TOMBS','KB_FILE_CHUNKS','KB_UNLOCKED','REPORTSTATE','REPORT_HISTORY','PENDING_CONFIRMS','DOCK_LOGS','KB_CHAT','KB_CHAT_TOMBS','UPLOAD_TOMBS','CITY_BASE_PACKAGES','CITY_WORKSPACES','ORG_WORKSPACES','SUBPROJ'].forEach(function(key){if(typeof window[key]!=='undefined')window[key]={};});
   ['OPS_ENT','DEMANDS','REPORT_REQUESTS'].forEach(function(key){if(typeof window[key]!=='undefined')window[key]=[];});
   window.DELETED_PROJECTS=[];window.DELETED_CLUES=[];window.DELETED_OPS_ENT=[];cur=null;
   ['huixiaozhao_kb_v1','hxz_reportstate','hxz_rpt_history','hxz_report_history','hxz_uploads','HXZ_UPLOAD_TOMBS','HXZ_KBCHAT_TOMBS','hxz_subproj'].forEach(function(key){try{localStorage.removeItem(key);}catch(_){}});
@@ -136,6 +136,7 @@ function restoreFromServer(callback){
     USER_PROFILES=_safeProfiles(srv.USER_PROFILES);CITY_ACCOUNTS={};
     INVITE_CODES=srv.INVITE_CODES||{};
     CITY_WORKSPACES=srv.CITY_WORKSPACES||{};
+    ORG_WORKSPACES=srv.ORG_WORKSPACES||{};
     CITY_BASE_PACKAGES=srv.CITY_BASE_PACKAGES||{};
     REPORT_HISTORY=mergeTopicReportHistory(REPORT_HISTORY,srv.REPORT_HISTORY,REPORTSTATE,PROJECTS);
     if(srv.RESET_GEN){ RESET_GEN = srv.RESET_GEN; }  // reset代际:persist时带回,否则被服务端拒绝

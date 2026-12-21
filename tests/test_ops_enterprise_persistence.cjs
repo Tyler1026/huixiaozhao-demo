@@ -178,11 +178,16 @@ test('enterprise links require the exact project and clue even for duplicate nam
   ctx.opsGo=value=>opened.push(value);
   ctx.PROJECTS={target:{isDemand:true,submissionState:'submitted',city:'甲',demandTitle:'项目甲',clues:[{id:'c1',name:'同名'}]},
     sibling:{isDemand:true,submissionState:'submitted',city:'甲',demandTitle:'项目乙',clues:[{id:'c2',name:'同名'}]}};
+  ctx.PROJECTS.target.workspaceId='parkA';
+  ctx.PROJECTS.sibling.workspaceId='parkB';
+  ctx.__opsCityOpen={parkA:false,parkB:false};
   assert.equal(ctx.opsEnterpriseOpenProject('target','c2'),false);
   assert.equal(ctx.opsEnterpriseOpenProject('sibling','c2'),true);
   assert.deepEqual(opened,['demands']);
   assert.equal(ctx.OPS_UI.demands.query,'项目乙');
   assert.equal(ctx.__opsProjOpen.sibling,true);
+  assert.equal(ctx.__opsCityOpen.parkB,true);
+  assert.equal(ctx.__opsCityOpen.parkA,false);
 });
 
 test('claim targets one reviewed same-name file, waits for readback and ignores double clicks',async()=>{

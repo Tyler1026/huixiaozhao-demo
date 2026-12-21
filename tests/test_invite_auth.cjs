@@ -306,15 +306,18 @@ test('admin gate requires cookie auth and denies ordinary users before syncing',
 
 test('admin invitation save failure preserves form and maps; success uses server-created project', async () => {
   const h = harness('ops'); h.ctx._authAccept(auth({scope: 'admin', projectKeys: []}));
+  h.ctx.crypto=require('node:crypto').webcrypto; h.ctx.ORG_WORKSPACES={}; h.input('invOrgInput','测试机构');
   h.input('invProvinceInput', '测试省'); h.input('invCityInput', '测试城市'); h.input('invEmailInput', 'test@example.invalid');
   h.queue.push(response(503, {ok: false, error: 'storage_unavailable', message: '保存失败，请重试'}));
   await h.ctx.doGenerateInviteCode();
   assert.deepEqual(Object.keys(h.ctx.INVITE_CODES), []); assert.deepEqual(Object.keys(h.ctx.PROJECTS), []);
   assert.equal(h.nodes.invCityInput.value, '测试城市'); assert.equal(h.closed(), 0);
   assert.equal(h.toasts.at(-1), '保存失败，请重试');
-  h.queue.push(response(200, {ok: true, invite: {code: 'SYNTHETIC_ONLY', city: '测试城市', projKey: 'server-team'}, project: {id: 'server-team', workspaceId: 'server-team', city: '测试城市'}}));
+  const creationId=JSON.parse(h.calls.at(-1).options.body).creationId;
+  assert.match(creationId,/^[a-zA-Z0-9_-]{8,96}$/);
+  h.queue.push(response(200, {ok: true, cityWorkspace:{creationId,city:'测试城市',orgName:'测试机构',projectKey:'server-team',inviteCode:'SYNTHETIC_ONLY'}, invite: {code: 'SYNTHETIC_ONLY', city: '测试城市', projKey: 'server-team'}, project: {id: 'server-team', workspaceId: 'server-team', city: '测试城市'}}));
   await h.ctx.doGenerateInviteCode();
-  assert.deepEqual(JSON.parse(h.calls.at(-1).options.body), {action: 'create', province: '测试省', city: '测试城市', distributedEmail: 'test@example.invalid'});
+  assert.deepEqual(JSON.parse(h.calls.at(-1).options.body), {action: 'create', province: '测试省', city: '测试城市', orgName:'测试机构',creationId, monthlyEnabled:false, distributedEmail: 'test@example.invalid'});
   assert.equal(h.ctx.INVITE_CODES.SYNTHETIC_ONLY.projKey, 'server-team');
   assert.equal(h.ctx.PROJECTS['server-team'].workspaceId, 'server-team'); assert.equal(h.closed(), 1);
 });
@@ -477,4 +480,130 @@ test('reset clears the actual report-history and tombstone keys on both pages', 
     h.ctx._authForget();
     for (const key of ['hxz_rpt_history', 'HXZ_UPLOAD_TOMBS', 'HXZ_KBCHAT_TOMBS']) assert.equal(h.disk.has(key), false, name + ': ' + key);
   }
+});
+
+test('government registration and existing-account join identify the invited institution before enabling submission', async () => {
+  for (const joining of [false, true]) {
+    const h = harness();
+    if (joining) h.ctx._authAccept(auth());
+    const input = h.input(joining ? 'joinInviteCode' : 'regInviteCode', 'INVITE_FIXTURE');
+    const hint = h.input(joining ? 'joinInviteError' : 'regInviteHint');
+    const submit = h.input(joining ? 'joinSubmit' : 'registerSubmit');
+    h.queue.push(response(200, {ok:true, city:'同名城市', orgName:'<乙园>'}));
+    h.ctx.onInviteCodeInput(joining);
+    assert.equal(submit.disabled, true);
+    await h.timer(300);
+    assert.equal(hint.textContent, '邀请码有效，将加入「同名城市 · <乙园>」工作区');
+    assert.equal(hint.innerHTML, '');
+    assert.equal(submit.disabled, false);
+    input.value = ''; h.ctx.onInviteCodeInput(joining);
+    assert.equal(submit.disabled, true);
+    assert.doesNotMatch(hint.textContent, /乙园/);
+    input.value = 'LEGACY';
+    h.queue.push(response(200, {ok:true, city:'同名城市'}));
+    h.ctx.onInviteCodeInput(joining);
+    await h.timer(300);
+    assert.equal(hint.textContent, '邀请码有效，将加入「同名城市」原工作区');
+    assert.equal(submit.disabled, false);
+    assert.deepEqual(h.calls.map(call => call.url), ['/api/auth/invite/validate', '/api/auth/invite/validate']);
+  }
+});
+
+function dualAuth(active) {
+  return auth({scope:'project', projKey:active, projectKeys:['a','b'], role:active==='a'?'owner':'member',
+    workspaceLabels:{a:{city:'同名城市',orgName:'甲园'},b:{city:'同名城市',orgName:'<乙园>'}}});
+}
+function sameCityFixture() {
+  const root = id => ({id,workspaceId:id,city:'同名城市',org:id==='a'?'甲园':'<乙园>',topic:'同方向',stage:1,kb:[],clues:[]});
+  const a = root('a'), b = root('b');
+  a.kb = [{t:'主导产业与产业链',known:[{nature:'base',text:'PRIVATE_A'}]}];
+  return {cur:'a',PROJECTS:{a,b,childA:{...root('a'),id:'childA',isDemand:true},childB:{...root('b'),id:'childB',isDemand:true}},
+    ORG_WORKSPACES:{b:{projectKey:'b',city:b.city,orgName:b.org}},CITY_BASE_PACKAGES:{'同名城市':'a'},
+    KB_CHAT:{'workspace:a':{sessions:[{id:'PRIVATE_A',messages:[]}]},'workspace:b':{sessions:[]}},
+    REPORTSTATE:{a:{text:'PRIVATE_A',topic:a.topic}},REPORT_HISTORY:{a:[{text:'PRIVATE_A'}]},UPLOADS:{a:[{name:'PRIVATE_A'}]},
+    KB_FILE_CHUNKS:{a:{'PRIVATE_A':[]}},KB_CONFIRMS:{a:{'PRIVATE_A':{}}},PENDING_CONFIRMS:{a:[{text:'PRIVATE_A'}]},
+    DEMANDS:[{id:'childA',projKey:'childA',topic:'PRIVATE_A'},{id:'childB',projKey:'childB',topic:'本园需求'}]};
+}
+test('same-city account keeps only active projects, materials, demands, chats and report data; old union responses remain switchable', async () => {
+  const data = sameCityFixture();
+  const h = await bootPage('index.html', response(200, {ok:true, authenticated:true, auth:dualAuth('b')}), data);
+  const c=h.ctx;
+  assert.equal(c.cur,'b');
+  assert.deepEqual(Object.keys(c.PROJECTS),['b','childB']);
+  assert.deepEqual(Array.from(c.DEMANDS,d=>d.id),['childB']);
+  assert.equal(c.kbChatKey('a'),null);
+  assert.equal(c.kbChatKey('b'),'workspace:b');
+  assert.doesNotMatch(JSON.stringify([c.REPORTSTATE,c.UPLOADS,c.KB_CHAT,c.REPORT_HISTORY,c.KB_FILE_CHUNKS,c.KB_CONFIRMS,c.PENDING_CONFIRMS]),/PRIVATE_A/);
+  const settings=c.authWorkspaceBlock();
+  assert.match(settings,/甲园/);assert.match(settings,/&lt;乙园&gt;/);assert.doesNotMatch(settings,/<乙园>/);
+  assert.match(c.topbar(c.PROJECTS.b),/&lt;乙园&gt;/);
+  assert.equal(c.generateKbConclusions('同名城市').industry.known.length,0);
+  const saved=c.persist();
+  assert.ok(saved.record);
+  assert.doesNotMatch(saved.record.body,/PRIVATE_A|ORG_WORKSPACES|CITY_BASE_PACKAGES|clientWorkspace/);
+  const cached=JSON.parse(h.disk.get(c.LS_KEY));
+  assert.equal(cached.clientWorkspace,'b');assert.doesNotMatch(JSON.stringify(cached),/PRIVATE_A/);
+  // Simulate a legacy client which has both roots and a pointer to the wrong one.
+  c.PROJECTS.a=data.PROJECTS.a;c.CITY_BASE_PACKAGES=data.CITY_BASE_PACKAGES;
+  assert.equal(c.generateKbConclusions('同名城市').industry.known.length,0);
+  delete c.PROJECTS.a;
+  c.fetch=async (url,options)=>{
+    if(url==='/api/auth/workspace'){
+      assert.deepEqual(JSON.parse(options.body),{projKey:'a'});
+      return response(200,{ok:true,auth:dualAuth('a')});
+    }
+    return options?.method==='POST'?response(200,{ok:true}):response(200,sameCityFixture());
+  };
+  assert.equal(await c.switchAuthWorkspace('a'),true);
+  assert.equal(c.AUTH.role,'owner');assert.equal(c.cur,'a');
+  assert.deepEqual(Object.keys(c.PROJECTS),['a','childA']);
+  assert.equal(c.generateKbConclusions('同名城市').industry.known[0].text,'PRIVATE_A');
+  assert.doesNotMatch(JSON.stringify(c.DEMANDS),/本园需求/);
+});
+test('a stale same-account tab cannot overwrite the selected workspace or resend the shared cache on exit', async () => {
+  const h=await bootPage('index.html',response(200,{ok:true,authenticated:true,auth:dualAuth('b')}),sameCityFixture());
+  const c=h.ctx;
+  for(const tag of ['a',undefined]){
+    const value=JSON.stringify({...sameCityFixture(),clientUser:c.AUTH.user,clientWorkspace:tag});
+    h.disk.set(c.LS_KEY,value);
+    for(const listener of h.events.storage||[])listener({key:c.LS_KEY,newValue:value});
+    assert.equal(c.restore(),false);
+    assert.equal(c.cur,'b');assert.equal(c.PROJECTS.a,undefined);
+    assert.doesNotMatch(JSON.stringify([c.REPORTSTATE,c.UPLOADS,c.KB_CHAT,c.DEMANDS]),/PRIVATE_A/);
+  }
+  c.WORKSPACE_SYNC.pending=null;
+  const calls=h.calls.length;
+  for(const listener of h.events.pagehide||[])listener();
+  assert.equal(h.calls.length,calls);
+});
+test('a failed pending save keeps the old workspace and its retryable changes', async () => {
+  const h=harness();h.ctx._authAccept(dualAuth('a'));
+  const pending=h.ctx.workspaceSyncPrepare({PROJECTS:{a:{topic:'未保存'}}});
+  h.queue.push(response(503,{ok:false}));
+  assert.equal(await h.ctx.switchAuthWorkspace('b'),false);
+  assert.deepEqual(h.calls.map(call=>call.url),['/api/sync']);
+  assert.equal(h.ctx.AUTH.projKey,'a');
+  assert.equal(h.ctx.WORKSPACE_SYNC.pending,pending);
+  assert.equal(h.restored(),0);
+});
+
+test('a different tab changing the cookie between session check and sync never populates the wrong workspace', async () => {
+  const server=sameCityFixture();
+  delete server.PROJECTS.b;delete server.PROJECTS.childB;
+  const h=await bootPage('index.html', response(200, {ok:true,authenticated:true,auth:dualAuth('b')}),server);
+  assert.equal(h.ctx.AUTH.projKey,'b');
+  assert.deepEqual(Object.keys(h.ctx.PROJECTS),[]);
+  assert.deepEqual(Object.keys(h.ctx.UPLOADS),[]);
+  assert.match(h.root.innerHTML,/工作区暂未加载/);
+  assert.doesNotMatch(JSON.stringify(Array.from(h.disk.values())),/PRIVATE_A/);
+  assert.equal(h.calls.some(call=>call.options.method==='POST'),false);
+});
+
+test('the switcher keeps other membership labels when only the selected root is returned', async () => {
+  const b=sameCityFixture().PROJECTS.b;
+  const h=await bootPage('index.html', response(200,{ok:true,authenticated:true,auth:dualAuth('b')}),{PROJECTS:{b}});
+  const html=h.ctx.authWorkspaceBlock();
+  assert.match(html,/<option value="a">同名城市 · 甲园<\/option>/);
+  assert.match(html,/<option value="b" selected>同名城市 · &lt;乙园&gt;<\/option>/);
+  assert.equal(h.ctx.PROJECTS.a,undefined);
 });

@@ -8,7 +8,7 @@ from .auth import AuthError
 
 VIEW = 'compact-v1'
 MARKER = '_hxzReportFile'
-PROGRESS_FIELDS = frozenset(('id', 'city', 'province', 'projectKey', 'by', 'ts',
+PROGRESS_FIELDS = frozenset(('id', 'city', 'province', 'projectKey', 'targetWorkspaceKey', 'by', 'ts',
     'mode', 'engine', 'engineReportId', 'scheduledMonth', 'autoPublish', 'status',
     'done', 'total', 'filesDone', 'filesTotal', 'partsDone', 'partsTotal', 'step',
     'claimTs', 'doneTs', 'progressTs', 'progressAt', 'activeMs', 'pendingIdleMs',
@@ -17,7 +17,7 @@ PROGRESS_FIELDS = frozenset(('id', 'city', 'province', 'projectKey', 'by', 'ts',
     'failReason', 'retryAt', 'stage', 'attempts', 'executionPolicy', 'lastDiagnostic', 'pushed',
     'pushRequested', 'publicationSkipped', 'deliveryError', 'deliveryRetryAt',
     'archived', 'archiveVersion', 'archivedAt', 'archivedBy'))
-STATIC_FIELDS = ('id', 'city', 'province', 'projectKey', 'by', 'ts', 'engine',
+STATIC_FIELDS = ('id', 'city', 'province', 'projectKey', 'targetWorkspaceKey', 'by', 'ts', 'engine',
                  'engineReportId', 'scheduledMonth', 'autoPublish', 'pushed',
                  'publicationSkipped', 'files', 'archived', 'archiveVersion')
 

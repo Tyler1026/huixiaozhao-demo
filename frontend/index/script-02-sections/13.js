@@ -82,8 +82,13 @@ function detailSettings(p){
    邀请码生成权限不在此处开放——政府端任何角色都不能生成邀请码，见 canGenerateInviteCode()。 */
 function authWorkspaceBlock(sectionClass){
   if(!AUTH)return '';
-  var options=_authProjectKeys().map(function(key){var p=PROJECTS[key];return '<option value="'+_authEscape(key)+'"'+(AUTH.projKey===key?' selected':'')+'>'+_authEscape((p&&p.city||'工作区')+' · '+key)+'</option>';}).join('');
-  return '<div class="'+(sectionClass==='settings-section'?'settings-section':'detail-block')+'"><h3>我的工作区</h3><select aria-label="切换工作区" onchange="switchAuthWorkspace(this.value)" style="width:100%;min-height:40px">'+options+'</select><button class="ghost-button" style="margin-top:10px" onclick="openJoinWorkspace()">通过邀请码加入工作区</button><p style="color:#8492a6;font-size:12px">邀请码只在加入团队时使用，日常登录使用账号和密码。</p></div>';
+  var keys=_authProjectKeys(),labels=keys.map(workspaceDisplayName);
+  var options=keys.map(function(key,index){
+    var name=labels[index];
+    if(labels.indexOf(name)!==labels.lastIndexOf(name)||name==='工作区')name+=' · '+key;
+    return '<option value="'+_authEscape(key)+'"'+(AUTH.projKey===key?' selected':'')+'>'+_authEscape(name)+'</option>';
+  }).join('');
+  return '<div class="'+(sectionClass==='settings-section'?'settings-section':'detail-block')+'"><h3>我的工作区</h3><select aria-label="切换工作区" onchange="switchAuthWorkspace(this.value);this.value=AUTH.projKey" style="width:100%;min-height:40px">'+options+'</select><button class="ghost-button" style="margin-top:10px" onclick="openJoinWorkspace()">通过邀请码加入工作区</button><p style="color:#8492a6;font-size:12px">邀请码只在加入团队时使用，日常登录使用账号和密码。</p></div>';
 }
 function orgMembersBlock(){
   if(!isOrgOwner(AUTH)) return '';

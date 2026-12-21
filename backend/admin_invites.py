@@ -7,7 +7,8 @@ import time
 import unicodedata
 
 from .auth import AuthError, require_session, _invitation
-from .city_workspaces import get_city_workspace, next_month_report_at, resolve_city_workspace
+from .city_workspaces import (get_city_workspace, get_org_workspace, iter_workspaces,
+                              next_month_report_at, resolve_city_workspace, _region_text)
 
 
 def _text(value, name, limit=128, optional=False):
@@ -40,34 +41,37 @@ def _save(session, state):
         raise AuthError(503, 'storage_unavailable', '尚未保存，请重试')
 
 
-def _project(state, city, key):
+def _creation_binding(state, city, province, org_name, creation_id):
+    """Retry the same creation safely. Never infer an invitation from a name."""
+    if not province or not re.fullmatch(r'[A-Za-z0-9_-]{8,96}', creation_id):
+        raise AuthError(400, 'invalid_input', '新开机构需要省份和有效的开通请求编号')
+    # These fields become report queue inputs. Reject a path-like label at
+    # signup, before accepting a subscription that could never be scheduled.
+    if any(c in '/\\' for c in city + province):
+        raise AuthError(400, 'invalid_input', '省份和城市请分别填写，名称中不能包含斜杠')
+    for label, record in iter_workspaces(state):
+        if record.get('creationId') == creation_id:
+            if (label, record['province'], record.get('orgName')) != (city, province, org_name):
+                raise AuthError(409, 'creation_conflict', '开通请求已被使用，请刷新后核对机构')
+            return record
+        if ('orgName' in record and _region_text(label, '市') == _region_text(city, '市')
+                and _region_text(record['province'], '省市') == _region_text(province, '省市')
+                and unicodedata.normalize('NFKC', record['orgName']).casefold()
+                == unicodedata.normalize('NFKC', org_name).casefold()):
+            raise AuthError(409, 'institution_exists', '该地区已有同名机构，请在已有机构中核对并获取邀请码')
+    return None
+
+
+def _project(city, key, org_name):
+    # Historical "base" reports can contain customer uploads and interviews.
+    # Keep the section template only, even when a city package pointer exists.
     sections = [dict(icon=icon, t=title, sub='待补充材料', tag='公开信息', known=[], calls=calls)
                 for icon, title, calls in (
                     ('🏭', '主导产业与产业链', ['城市公开信息', '产业链图谱']),
                     ('🏢', '园区与承载条件', ['园区基础资料', '政府官网']),
                     ('🏗️', '链主与存量企业', ['企业名录', '工商信息']),
                     ('📜', '政策、规划与领导关注', ['政府工作报告', '领导发言']))]
-    packages = state.get('CITY_BASE_PACKAGES') or {}
-    source_key = packages.get(city) if isinstance(packages, dict) else None
-    source = (state.get('PROJECTS') or {}).get(source_key)
-    if isinstance(source, dict) and isinstance(source.get('kb'), list):
-        # A city's shared base never includes another team's interviews,
-        # uploads, custom topics, section metadata or private supplements.
-        for section in sections:
-            for original in source['kb']:
-                if not isinstance(original, dict) or original.get('t') != section['t']:
-                    continue
-                for item in original.get('known', []):
-                    if not isinstance(item, dict) or item.get('nature') != 'base' or not isinstance(item.get('text'), str):
-                        continue
-                    public_item = {'text': item['text'], 'nature': 'base'}
-                    for field in ('src', 'origin'):
-                        if isinstance(item.get(field), str):
-                            public_item[field] = item[field]
-                    section['known'].append(public_item)
-            if section['known']:
-                section['sub'] = str(len(section['known'])) + ' 条公共基础资料'
-    return dict(id=key, workspaceId=key, city=city, org=city + '招商局', who='负责人',
+    return dict(id=key, workspaceId=key, city=city, org=org_name or city + '招商局', who='负责人',
                 topic=city + '产业链招引', stage=1, kb=sections, report=None, clues=[])
 
 
@@ -85,7 +89,8 @@ def manage_invite(body, session, *, headers=None, token=None, admin_config=None,
     action = body.get('action')
     result = {}
     if action == 'create':
-        monthly_enabled = body.get('monthlyEnabled', True)
+        # Newly named institutions opt in. Preserve the historical city API default.
+        monthly_enabled = body.get('monthlyEnabled', 'orgName' not in body)
         if type(monthly_enabled) is not bool:
             raise AuthError(400, 'invalid_input', '月度更新选项格式不正确')
         city = _text(body.get('city'), '城市', 128)
@@ -94,7 +99,16 @@ def manage_invite(body, session, *, headers=None, token=None, admin_config=None,
         if email and not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', email):
             raise AuthError(400, 'invalid_email', '请填写有效邮箱')
         now_seconds = time.time() if now is None else now
-        city, canonical = resolve_city_workspace(state, city, province)
+        org_name = ''
+        if 'orgName' in body or 'creationId' in body:
+            if 'projectKey' in body:
+                raise AuthError(400, 'invalid_input', '新开机构不能同时指定已有工作区')
+            org_name = _text(body.get('orgName'), '机构名称')
+            creation_id = _text(body.get('creationId'), '开通请求编号', 96)
+            canonical = _creation_binding(state, city, province, org_name, creation_id)
+        else:
+            key = _text(body['projectKey'], '工作区', 256) if 'projectKey' in body else None
+            city, canonical = resolve_city_workspace(state, city, province, project_key=key)
         if canonical is not None:
             current_code = canonical['inviteCode']
             current_invite = invitations.get(current_code)
@@ -106,6 +120,9 @@ def manage_invite(body, session, *, headers=None, token=None, admin_config=None,
             except AuthError as error:
                 if error.code != 'invalid_invite':
                     raise
+                if org_name:
+                    # A late retry must not undo a deliberate revocation.
+                    raise AuthError(409, 'invite_revoked', '机构已开通，请在已有机构中重新获取邀请码')
             else:
                 return dict(ok=True, reused=True,
                             invite=dict(copy.deepcopy(invitations[current_code]), code=current_code),
@@ -119,7 +136,7 @@ def manage_invite(body, session, *, headers=None, token=None, admin_config=None,
             key = 'p' + secrets.token_hex(12)
             while key in projects:
                 key = 'p' + secrets.token_hex(12)
-            project = _project(state, city, key)
+            project = _project(city, key, org_name)
             if province:
                 project['province'] = province
             projects[key] = project
@@ -127,7 +144,11 @@ def manage_invite(body, session, *, headers=None, token=None, admin_config=None,
                              province=province, createdAt=int(now_seconds * 1000),
                              monthlyEnabled=monthly_enabled,
                              nextReportAt=next_month_report_at(now_seconds) if monthly_enabled else 0)
-            state.setdefault('CITY_WORKSPACES', {})[city] = canonical
+            if org_name:
+                canonical.update(city=city, orgName=org_name, creationId=creation_id)
+                state.setdefault('ORG_WORKSPACES', {})[key] = canonical
+            else:
+                state.setdefault('CITY_WORKSPACES', {})[city] = canonical
             result['reused'] = False
         else:
             key = canonical['projectKey']
@@ -183,8 +204,8 @@ def manage_monthly_report(body, session, *, headers=None, token=None, admin_conf
     if (type(enabled) is not bool or type(expected_enabled) is not bool
             or type(expected_next) is not int or expected_next < 0):
         raise AuthError(400, 'invalid_input', '月度更新选项或原计划格式不正确')
-    canonical = get_city_workspace(state, city)
-    if canonical is None or canonical['projectKey'] != key:
+    canonical = get_org_workspace(state, key) or get_city_workspace(state, city)
+    if canonical is None or canonical['projectKey'] != key or canonical.get('city', city) != city:
         raise AuthError(404, 'city_workspace_not_found', '未找到对应地区主工作区，请刷新后重试')
     if canonical['monthlyEnabled'] == enabled:
         return dict(ok=True, changed=False, city=city, projectKey=key,

@@ -349,7 +349,7 @@ function rrPanel(options){
   var escape=rrHtml;
   var requests=REPORT_REQUESTS.concat(_rrOutboxRows()).slice().reverse().filter(function(r){
     if((r.archived===true)!==_rrShowArchived)return false;
-    var matches=!query||[r.province,r.city,r.id,r.by].join(' ').toLowerCase().indexOf(query)!==-1;
+    var matches=!query||[r.province,r.city,r.id,r.by,rrWorkspaceName(r),rrWorkspaceKey(r)].join(' ').toLowerCase().indexOf(query)!==-1;
     if(status==='active')matches=matches&&!r.submissionBlocked&&['pending','running','pause_requested'].indexOf(r.status)>=0;
     else if(status==='done')matches=matches&&['done','draft_ready'].indexOf(r.status)>=0;
     else if(status==='attention')matches=matches&&(r.submissionBlocked||['failed','cancelled','blocked','paused'].indexOf(r.status)!==-1);
@@ -379,13 +379,9 @@ function rrPanel(options){
     var pushCtrl='';
     if(r.status==='done'){
       if(r.pushed){
-        var workspace=typeof opsCityWorkspace==='function'?opsCityWorkspace(r.city):null;
-        var registered=typeof CITY_WORKSPACES!=='undefined'?CITY_WORKSPACES:{};
-        var primary=(workspace&&(r.projectKey===workspace.projectKey||r.account===workspace.projectKey))||
-          Object.keys(registered||{}).some(function(label){
-            return r.projectKey&&registered[label]&&registered[label].projectKey===r.projectKey;
-          });
-        pushCtrl='<span style="flex-shrink:0;font-size:12px;color:#166534;background:#f0fdf4;border:1px solid #86efac;border-radius:8px;padding:5px 11px;white-space:nowrap">'+'<span data-ops-icon="success" data-ops-icon-size="14"></span> '+(primary?'已发布至地区主工作区':'已发布 · 历史报告基础库')+'</span>';
+        var publishedKey=rrWorkspaceKey(r)||r.account;
+        var primary=typeof opsWorkspaceList==='function'&&opsWorkspaceList().find(function(w){return w.projectKey===publishedKey;});
+        pushCtrl='<span style="flex-shrink:0;font-size:12px;color:#166534;background:#f0fdf4;border:1px solid #86efac;border-radius:8px;padding:5px 11px;white-space:nowrap">'+'<span data-ops-icon="success" data-ops-icon-size="14"></span> '+(primary?(primary.orgName?'已发布至机构工作区':'已发布至地区主工作区'):'已发布 · 历史报告基础库')+'</span>';
       } else if(r.engine!=='full-v1'){
         pushCtrl='<span style="flex-shrink:0;font-size:12px;color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:5px 11px;white-space:nowrap">需重新生成后发布</span>';
       } else if(r.publicationSkipped==='newer-report-already-published'){
@@ -393,7 +389,7 @@ function rrPanel(options){
       } else if(r.pushRequested){
         pushCtrl='<span style="flex-shrink:0;font-size:12px;color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:5px 11px;white-space:nowrap"><span data-ops-icon="loading" data-ops-icon-size="14"></span> 推送中…</span>';
       } else {
-        pushCtrl='<button onclick="pushReportToRag(\''+rrInlineString(r.id)+'\',this)" style="flex-shrink:0;padding:6px 14px;background:linear-gradient(135deg,#1a56db,#6366f1);color:#fff;border:none;border-radius:8px;font-size:12.5px;font-weight:650;cursor:pointer;white-space:nowrap">发布到地区主工作区</button>';
+        pushCtrl='<button onclick="pushReportToRag(\''+rrInlineString(r.id)+'\',this)" style="flex-shrink:0;padding:6px 14px;background:linear-gradient(135deg,#1a56db,#6366f1);color:#fff;border:none;border-radius:8px;font-size:12.5px;font-weight:650;cursor:pointer;white-space:nowrap">发布到工作区</button>';
       }
     }
     var continueBtn='', version=_rrPolicyVersion(r);
@@ -428,7 +424,7 @@ function rrPanel(options){
     if(r.archived){dlBtn='';pushCtrl='';continueBtn='';cancelBtn='';}
     return '<div class="ops-row ops-ui-report-row" data-report-id="'+escape(r.id)+'" style="align-items:flex-start;flex-direction:column"><div class="ops-ui-report-row-head" style="display:flex;align-items:center;gap:10px;width:100%">'+
       '<div class="r-ic"><span data-ops-icon="report" data-ops-icon-size="20"></span></div>'+
-      '<div class="r-main"><div class="ops-ui-report-title" style="display:flex;align-items:center;gap:8px"><strong>'+escape(r.province)+' · '+escape(r.city)+'</strong>'+(r.submissionPending?'<span class="ops-badge orange">等待保存确认</span>':rrStatusBadge(r.status,r))+'</div>'+
+      '<div class="r-main"><div class="ops-ui-report-title" style="display:flex;align-items:center;gap:8px"><strong>'+escape(r.province)+' · '+escape(rrWorkspaceName(r))+'</strong>'+(r.submissionPending?'<span class="ops-badge orange">等待保存确认</span>':rrStatusBadge(r.status,r))+'</div>'+
       '<small>'+escape(r.by)+' · '+tm+' 发起'+(r.autoPublish===true&&/^\d{4}-\d{2}$/.test(r.scheduledMonth||'')?' · '+escape(r.scheduledMonth)+' 月度更新':'')+escape(doneInfo+serviceInfo)+(r.publicationSkipped==='newer-report-already-published'?' · 已有更新版本，保留当前资料':'')+(r.submissionPending?' · '+escape(r.submissionError||'正在确认，暂未进入生成队列'):'')+(r.status==='failed'&&r.failReason&&!serviceInfo?' · '+escape(r.failReason):'')+'</small></div>'+
       '<div class="ops-ui-report-actions" style="margin-left:auto;display:flex;align-items:center;gap:8px">'+dlBtn+pushCtrl+continueBtn+cancelBtn+archiveCtrl+'</div></div>'+
       rrProgress(r)+'</div>';
@@ -438,6 +434,7 @@ function rrPanel(options){
     '<span style="color:#8492a6;font-size:12px">独立报告服务 · 生成 Word 后可发布到城市智库</span></div>'+
     '<div style="color:#667590;font-size:12px;line-height:1.6;margin-bottom:12px">标准研判：每个方向15家目标企业；证据不足标待核实</div>'+
     '<div class="ops-ui-report-create" style="display:flex;gap:10px;margin-bottom:14px">'+
+      '<select id="rrWorkspace" aria-label="报告目标工作区" onchange="rrSelectWorkspace(this.value)" style="flex:1 1 230px;min-width:0;max-width:100%;min-height:40px;padding:8px 11px;border:1px solid var(--line);border-radius:8px"><option value="">选择工作区（未开通地区可手填）</option>'+(typeof opsWorkspaceOptions==='function'?opsWorkspaceOptions():'')+'</select>'+
       '<input id="rrProv" aria-label="报告省份" placeholder="省份，如 湖北" style="flex:0 0 150px;min-height:40px;padding:8px 11px;border:1px solid var(--line);border-radius:8px">'+
       '<input id="rrCity" aria-label="报告城市" placeholder="城市，如 随州" style="flex:0 0 150px;min-height:40px;padding:8px 11px;border:1px solid var(--line);border-radius:8px">'+
       '<button class="primary-button" style="min-height:40px" onclick="submitReportRequest()">发起申请</button></div>'+

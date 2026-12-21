@@ -147,8 +147,7 @@ function persist(){
       KB_CHAT_TOMBS:KB_CHAT_TOMBS,
       UPLOAD_TOMBS:UPLOAD_TOMBS,
       REPORT_HISTORY:REPORT_HISTORY,
-      clientUser:AUTH.user,
-      CITY_BASE_PACKAGES:(Object.keys(CITY_BASE_PACKAGES||{}).length?CITY_BASE_PACKAGES:undefined),
+      clientUser:AUTH.user,clientWorkspace:AUTH.projKey,
       OPS_ENT:typeof OPS_ENT!=='undefined'?OPS_ENT:[],
       DELETED_PROJECTS:window.DELETED_PROJECTS||[],
       DELETED_CLUES:window.DELETED_CLUES||[],
@@ -175,13 +174,14 @@ function restore(){
   try{
     var raw=localStorage.getItem(LS_KEY);
     if(!raw) return false;
-    var data=_safeSyncSnapshot(JSON.parse(raw));
-    if(data.clientUser!==AUTH.user)return false;
+    var cached=JSON.parse(raw);
+    if(!_workspaceCacheMatches(cached))return false;
+    var data=_activeWorkspaceSnapshot(_safeSyncSnapshot(cached));
     if(data.PROJECTS&&Object.keys(data.PROJECTS).length){
       var topicLocalProjects=PROJECTS;
       PROJECTS=_authFilterProjects(data.PROJECTS);
       Object.keys(PROJECTS).forEach(function(k){PROJECTS[k]=mergeTopicProjectLifecycle(topicLocalProjects[k],PROJECTS[k]);});
-      cur=data.cur||null;
+      cur=PROJECTS[data.cur]?data.cur:AUTH.projKey;
       view=data.view||'setup';
       UPLOADS=_mergeUploads(data.UPLOADS, UPLOADS);
       KB_CONFIRMS=data.KB_CONFIRMS||{};

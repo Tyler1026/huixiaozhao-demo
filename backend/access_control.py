@@ -12,7 +12,7 @@ import json
 from collections.abc import Mapping
 
 from .auth import AuthError, _active, _memberships, safe_profile
-from .city_workspaces import get_city_workspace, protect_city_sync
+from .city_workspaces import iter_workspaces, protect_city_sync
 from .project_deletion import WITHDRAWN_DIRECT_REQUESTS
 from .sync_merge import _CHAIN_MAPS
 
@@ -23,7 +23,7 @@ PROJECT_MAP_FIELDS = frozenset({
     'DOCK_LOGS', 'REPORT_HISTORY', 'KB_EDITS',
 })
 COMPOSITE_MAP_FIELDS = frozenset({'UPLOAD_TOMBS', 'KB_CHAT_TOMBS'})
-AUTH_TABLES = frozenset({'USER_PROFILES', 'INVITE_CODES', 'CITY_ACCOUNTS', 'CITY_WORKSPACES'})
+AUTH_TABLES = frozenset({'USER_PROFILES', 'INVITE_CODES', 'CITY_ACCOUNTS', 'CITY_WORKSPACES', 'ORG_WORKSPACES'})
 PARENT_FIELDS = ('parentKey', 'parentProjKey', 'parentProjectKey', 'parent')
 REPORT_REFERENCE_FIELDS = frozenset({'reportRequestId', 'sourceReportId'})
 _READONLY_FIELDS = frozenset({'CITY_BASE_PACKAGES', 'OPS_ENT'})
@@ -74,6 +74,14 @@ def _member_roots(principal):
     roots = {key for key in roots if _key(key)} if isinstance(roots, (list, tuple, set)) else set()
     if _key(principal.get('projKey')):
         roots.add(principal['projKey'])
+    return roots
+
+
+def _business_roots(state, principal):
+    """Keep old all-legacy sessions compatible. Named institutions use explicit switching."""
+    roots = _member_roots(principal)
+    if any(key in (state.get('ORG_WORKSPACES') or {}) for key in roots):
+        return roots.intersection({principal.get('projKey')})
     return roots
 
 
@@ -165,7 +173,7 @@ def allowed_project_keys(state, principal):
     """Return project IDs authorized by membership, never by a city alone."""
     if _scope(principal) == 'admin':
         return set(_projects(state))
-    roots = _member_roots(principal)
+    roots = _business_roots(state, principal)
     return {key for key, root in _project_roots(state, principal).items() if root in roots}
 
 
@@ -230,6 +238,9 @@ def _referenced_reports(state, allowed):
 def _report_allowed(record, allowed, refs):
     if not isinstance(record, dict):
         return False
+    target = record.get('targetWorkspaceKey')
+    if target is not None:
+        return (_key(target) and target in allowed and record.get('projectKey', target) == target)
     if 'projectKey' in record:
         return _key(record.get('projectKey')) and record['projectKey'] in allowed
     return isinstance(record.get('id'), str) and record['id'] in refs
@@ -315,7 +326,7 @@ def scoped_sync_view(state, principal):
         return result
     allowed = allowed_project_keys(state, principal)
     project_roots = _project_roots(state, principal)
-    roots = _member_roots(principal)
+    roots = _business_roots(state, principal)
     result = {}
     for field in PROJECT_MAP_FIELDS:
         value = state.get(field)
@@ -352,16 +363,17 @@ def scoped_sync_view(state, principal):
     packages = state.get('CITY_BASE_PACKAGES')
     if isinstance(packages, dict):
         result['CITY_BASE_PACKAGES'] = {city: key for city, key in packages.items() if key in allowed}
-    registry = state.get('CITY_WORKSPACES', {})
-    if not isinstance(registry, dict):
-        _deny('invalid_storage', '城市工作区配置暂不可用')
     result['CITY_WORKSPACES'] = {}
-    for city in registry:
-        record = get_city_workspace(state, city)
+    for city, record in iter_workspaces(state):
         if record['projectKey'] in roots:
-            result['CITY_WORKSPACES'][city] = {
+            projected = {
                 field: copy.deepcopy(record[field]) for field in
                 ('projectKey', 'ownerUser', 'province', 'createdAt', 'monthlyEnabled', 'nextReportAt')}
+            if 'orgName' in record:
+                projected.update(city=city, orgName=record['orgName'])
+                result.setdefault('ORG_WORKSPACES', {})[record['projectKey']] = projected
+            else:
+                result['CITY_WORKSPACES'][city] = projected
     for field in ('view', 'syncTs', 'RESET_GEN'):
         if field in state:
             result[field] = copy.deepcopy(state[field])
@@ -424,7 +436,7 @@ def _prepare_projects(incoming, state, principal, allowed, project_roots):
     projects = _projects(state)
     values = _map(incoming)
     active = principal.get('projKey')
-    roots = _member_roots(principal)
+    roots = _business_roots(state, principal)
     known, _ = _known_roots(state, principal)
     tombs = state.get('DELETED_PROJECTS', [])
     tombs = set(tombs) if isinstance(tombs, list) else set()
@@ -567,7 +579,7 @@ def guard_sync(raw_bytes, state, principal):
     if set(incoming) - _MEMBER_FIELDS:
         _deny('protected_field', '没有修改这些数据的权限')
     allowed = allowed_project_keys(state, principal)
-    roots = _member_roots(principal)
+    roots = _business_roots(state, principal)
     project_roots = _project_roots(state, principal)
     out = {}
     if 'PROJECTS' in incoming:

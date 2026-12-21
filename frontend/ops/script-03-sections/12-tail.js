@@ -124,7 +124,10 @@ function resourceReviewChooseProject(resourceIds){
   if(resourceIds.some(function(id){return OPS_ENT.some(function(e){return e.linkedOnly&&String(e.id)===String(id);});})){toast('请先核对并认领企业，再选择其他需求。');return;}
   var ids=resourceIds.map(String),keys=Object.keys(PROJECTS).filter(function(k){return PROJECTS[k]&&PROJECTS[k].isDemand&&PROJECTS[k].topic;});
   resourceReviewChooseProject.selection={ids:ids,keys:keys};
-  var labels=keys.map(function(k){var p=PROJECTS[k];return [p.city,industryDemandProjectTitle(p)].filter(Boolean).join(' / ');});
+  var labels=keys.map(function(k){
+    var p=PROJECTS[k],w=typeof opsWorkspace==='function'&&opsWorkspace(p.city,p.workspaceId);
+    return [p.city,w&&(w.orgName||'地区主工作区'),industryDemandProjectTitle(p)].filter(Boolean).join(' / ');
+  });
   var totals=Object.create(null),seen=Object.create(null);
   labels.forEach(function(label){totals[label]=(totals[label]||0)+1;});
   var options=keys.map(function(k,i){var label=labels[i];seen[label]=(seen[label]||0)+1;if(totals[label]>1)label+='（同名项目 '+seen[label]+'）';return '<option value="'+_authEscape(k)+'">'+_authEscape(label)+'</option>';}).join('');
@@ -1585,15 +1588,16 @@ var REPORT_HISTORY = REPORT_HISTORY || {};
 var USER_PROFILES = (typeof USER_PROFILES!=='undefined'&&USER_PROFILES) || {};  // 政府端注册用户资料，跨端同步查看
 /* 邀请码库：结构同政府端 06.js 里的说明。管理端(/ops)是唯一可写入新码的入口。 */
 var INVITE_CODES = (typeof INVITE_CODES!=='undefined'&&INVITE_CODES) || {};
-/* 城市基础包指针表：结构同政府端 03.js 里的说明。管理端在「城市智库RAG」页
-   用它判断/管理某城市的权威基础包来自哪个projKey。 */
+/* 保留旧城市指针供同步兼容。查看资料时只使用所选工作区的项目。 */
 // Server-owned canonical city workspace registry; keep invitation secrets out of persisted caches.
 var CITY_WORKSPACES = {};
+var ORG_WORKSPACES = {};
 var CITY_BASE_PACKAGES = (typeof CITY_BASE_PACKAGES!=='undefined'&&CITY_BASE_PACKAGES) || {};
-function getCityBasePackage(city){
-  var authorityKey=CITY_BASE_PACKAGES[city];
-  var authority=authorityKey&&PROJECTS[authorityKey];
-  if(!authority||!Array.isArray(authority.kb)) return null;
+function getCityBasePackage(city,key){
+  var project=key&&PROJECTS[key],root=project&&(project.workspaceId||key);
+  var authority=root&&PROJECTS[root];
+  if(!authority||authority.city!==city||!Array.isArray(authority.kb)||
+     (authority.workspaceId&&authority.workspaceId!==root))return null;
   // 【2026-09-29】只处理4个标准主题，权威工作区可能带额外非标准主题（同步政府端03.js修复）
   var STANDARD_TITLES=['主导产业与产业链','园区与承载条件','链主与存量企业','政策、规划与领导关注'];
   return authority.kb.filter(function(topic){

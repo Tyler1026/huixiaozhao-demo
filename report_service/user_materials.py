@@ -41,15 +41,42 @@ def validate_snapshot(value):
     return copy.deepcopy(value)
 
 
+def report_workspace(state, request):
+    """Resolve a saved report once, never silently reassign a stored key."""
+    from backend.auth import AuthError
+    from backend.city_workspaces import _region_text, iter_workspaces, resolve_city_workspace
+    city, province = request['city'], request.get('province')
+    target, project = request.get('targetWorkspaceKey'), request.get('projectKey')
+    if (any(key is not None and (not isinstance(key, str) or not key.strip())
+            for key in (target, project)) or (target and project and target != project)):
+        raise AuthError(409, 'report_workspace_changed', '报告所属园区不一致，请核对原申请')
+    key = target or project
+    try:
+        return resolve_city_workspace(state, city, province, project_key=key)
+    except AuthError as error:
+        if (not key or target or request.get('autoPublish')
+                or error.code != 'city_workspace_changed'):
+            raise
+        # Standalone legacy institutions have projectKey but no registry row.
+        # Require ownership evidence independent of the city and of this request.
+        from backend.access_control import _project_roots
+        legacy = (state.get('PROJECTS') or {}).get(key)
+        if (not isinstance(legacy, dict) or legacy.get('isDemand')
+                or not isinstance(legacy.get('city'), str)
+                or _region_text(legacy['city'], '市') != _region_text(city, '市')
+                or (legacy.get('province') and province and
+                    _region_text(legacy['province'], '省市') != _region_text(province, '省市'))
+                or any(record['projectKey'] == key for _, record in iter_workspaces(state))
+                or _project_roots(state, {}).get(key) != key):
+            raise
+        return legacy['city'], {'projectKey': key, 'standalone': True}
+
+
 def snapshot(state, request):
-    from backend.city_workspaces import resolve_city_workspace
     from backend.kb_context import saved_materials
     from backend.upload_repair import pending_legacy_uploads
     city = request['city']
-    label, binding = resolve_city_workspace(
-        state, city, request.get('province'),
-        project_key=request.get('targetWorkspaceKey') or
-        (request.get('projectKey') if request.get('autoPublish') is True else None))
+    label, binding = report_workspace(state, request)
     key = request.get('projectKey') or (binding or {}).get('projectKey')
     if not key:
         return None
