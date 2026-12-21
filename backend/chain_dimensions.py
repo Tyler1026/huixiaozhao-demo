@@ -66,6 +66,7 @@ def _passage(source, fulltext, quote):
 
 
 def _candidates(nodes, catalog, findings, context):
+    from .topic_research import overlaps_excluded
     proposals, bound = [], {}
     for node in nodes:
         if len(proposals) >= 12:
@@ -87,8 +88,13 @@ def _candidates(nodes, catalog, findings, context):
             links = document_links(text, name, context['city'])
             if not links:
                 continue
-            link = links[0]
-            refs = [_passage(source, text, link[k]) for k in ('identity_quote', 'product_quote', 'delivery_quote')]
+            ranges = findings['sources'][sid].get('excludedRanges', [])
+            fields = ('identity_quote', 'product_quote', 'delivery_quote')
+            link = next((item for item in links if not any(
+                overlaps_excluded(text, item[k], ranges) for k in fields)), None)
+            if not link:
+                continue
+            refs = [_passage(source, text, link[k]) for k in fields]
             if not all(refs):
                 continue
             key = 'd' + str(len(proposals) + 1)

@@ -178,7 +178,9 @@ def serve_topic_chain(handler, body, *, complete, audit, research=research_topic
         try:
             if package_loader is not None:
                 findings = package_loader(dict(context, _researchMode='chain'), handler._scoped_state)
+                from .city_report_evidence import CITY_PACK, inherit_exclusions
                 from .chain_filing_recheck import previous_filings, recheck_filings, include_filings
+                modern = (findings.get('public_research') or {}).get('version') == CITY_PACK
                 prior = previous_filings(handler._scoped_state['REPORTSTATE'][key], identity)
                 event('research.status', stage='online_supplement', message='城市材料已读取，正在联网补充产业链原始资料')
                 # Revalidate a small number of same-report public filings in
@@ -186,16 +188,18 @@ def serve_topic_chain(handler, body, *, complete, audit, research=research_topic
                 pool = ThreadPoolExecutor(max_workers=1)
                 revisit = pool.submit(recheck_filings, prior, context)
                 try:
-                    extra = research(context['city'], topic, mode='chain', basis=context['chunks'], city_chain=True,
+                    extra = research(context['city'], topic, mode='chain', city_chain=True,
+                        **({} if modern else {'basis':context['chunks']}),
                         deadline_seconds=60, progress=lambda value:event('research.status', **value))
                 except Exception:
                     extra = {'city':context['city'],'topic':topic,'status':'unavailable',
                              'evidence':[],'sources':{},'errors':[{'code':'online_supplement_failed',
                              'message':'联网补充未完成，继续使用当前城市材料包'}]}
                 from .city_chain_supplement import supplement_city_chain
-                findings = supplement_city_chain(findings, extra, context)
+                findings = supplement_city_chain(findings, inherit_exclusions(findings, extra), context)
                 try:
                     refreshed = revisit.result(timeout=max(0, 60 - (clock() - started)))
+                    refreshed = inherit_exclusions(findings, refreshed)
                     findings['_rechecked_products'] = include_filings(findings, refreshed, context)
                     incomplete = refreshed.get('incomplete')
                 except Exception:
@@ -301,6 +305,7 @@ def serve_topic_chain(handler, body, *, complete, audit, research=research_topic
                                  **({'city_chain': True} if package_loader is not None else {}),
                                  progress=lambda progress: event('research.status', **progress))
                 if package_loader is not None:
+                    extra = inherit_exclusions(findings, extra)
                     extra = validated_supplement(extra, findings, context, batch)
                     # Preserve room for every batch, including the last lane.
                     room = MAX_MERGED_EVIDENCE - len(findings.get('evidence', []))

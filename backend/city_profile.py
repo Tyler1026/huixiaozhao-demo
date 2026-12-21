@@ -130,13 +130,16 @@ def profile_sources(context,state):
  """Read original paragraphs only from this workspace's checksum-bound delivery."""
  import hashlib
  from urllib.parse import urlsplit
- from .city_report_evidence import load_city_document
+ from .city_report_evidence import CITY_PACK, ORIGINAL_RETRIEVALS, load_city_document
+ from .topic_research import overlaps_excluded
  from .source_article import source_article_body
  from report_service.providers import validate_https_url
  try:document=load_city_document(context,state)
  except Exception as error:
   if getattr(error,'code','')=='city_package_missing':return []
   raise
+ modern=document.get('version')==CITY_PACK
+ labels=ORIGINAL_RETRIEVALS if modern else ('fetched','exa_fulltext')
  rows=[];seen=set();city=context['city'];stem=city.removesuffix('市').removesuffix('区')
  candidates=[]
  for stage in (document.get('stages') or {}).values():
@@ -152,7 +155,7 @@ def profile_sources(context,state):
  for stage in (document.get('stages') or {}).values():
   if not isinstance(stage,dict):continue
   for item in stage.get('evidence') or []:
-   if not isinstance(item,dict) or item.get('retrieval') not in ('fetched','exa_fulltext'):continue
+   if not isinstance(item,dict) or item.get('retrieval') not in labels:continue
    text,url=item.get('excerpt'),item.get('url')
    if not isinstance(text,str) or not 20<=len(text)<=120000:continue
    try:validate_https_url(url)
@@ -172,6 +175,7 @@ def profile_sources(context,state):
    for paragraph in re.split(r'\n+',body):
     paragraph=paragraph.strip()
     if not 12<=len(paragraph)<=3500 or paragraph not in text:continue
+    if modern and overlaps_excluded(text,paragraph,item.get('excludedRanges',[])):continue
     row={'id':'cp_'+hashlib.sha256((url+'\0'+paragraph).encode()).hexdigest()[:20],
          'quote':paragraph,'urls':[url],'cite':title,'date':item.get('published') or '',
          'status':'source' if official else 'pending','topic':title,

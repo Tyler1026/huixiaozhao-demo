@@ -109,7 +109,8 @@ def _monthly_request_id(city, project_key, month):
 def _automatic_publication(request):
     """Only the server's deterministic monthly request format may auto-push."""
     month, key = request.get('scheduledMonth'), request.get('projectKey')
-    return (request.get('autoPublish') is True and isinstance(key, str) and bool(key)
+    return (request.get('autoPublish') is True and not request.get('requiresPackReview')
+            and isinstance(key, str) and bool(key)
             and isinstance(month, str) and re.fullmatch(r'\d{4}-(0[1-9]|1[0-2])', month)
             and request.get('id') == _monthly_request_id(request['city'], key, month))
 
@@ -190,7 +191,7 @@ def website_reads_queue(headers):
 def server_owned_request(request):
     """Reserve unclaimed legacy requests before worker ingestion can race a claim."""
     return (isinstance(request, dict)
-            and (request.get('engine') == ENGINE
+            and (request.get('engine') in (ENGINE, 'city-pack-v1')
                  or (request.get('engine') is None and request.get('status') == 'pending'
                      and valid_request(request))))
 
@@ -233,7 +234,7 @@ other sync fields continue through the existing merge policy unchanged.
                 from backend.sync_transaction import SyncWriteConflict
                 raise SyncWriteConflict('server-owned report cannot be claimed through sync')
             value = copy.deepcopy(saved)
-            value['engine'] = ENGINE
+            value['engine'] = saved.get('engine') or ENGINE
             if r.get('status') == 'cancelled' and saved.get('status') in ('pending', 'running', 'paused', 'pause_requested', 'failed'):
                 value.update(status='cancelled', cancelledTs=int(time.time() * 1000))
             rows.append(value)
@@ -538,6 +539,9 @@ class WebsiteQueue:
                            'status': 'pending', 'engine': ENGINE, 'ts': int(now * 1000),
                            'projectKey': binding['projectKey'], 'scheduledMonth': month,
                            'autoPublish': True, 'by': '每月自动更新'}
+                version = state['PROJECTS'][binding['projectKey']].get('baseReportVersion')
+                if isinstance(version, dict) and version.get('cityPackId'):
+                    request['requiresPackReview'] = True
                 if not valid_request(request):
                     continue
                 if any(isinstance(row, dict) and row.get('status') not in ('done', 'cancelled', 'draft_ready')
