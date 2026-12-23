@@ -8290,7 +8290,10 @@ function _clueTombKey(projKey, clue){
 }
 function _clueLegacyTombKey(projKey, clueId){ return String(projKey)+'::'+String(clueId); }/* Project the server-reviewed priorities belonging to this exact saved report.
  * This is a display adapter, not another recommendation or scoring pipeline. */
-function reportOpportunityInfo(type){
+function reportOpportunityInfo(type,basisType){
+  if(type==='planned_development'&&basisType==='public_direction'){
+    return {label:'公开招引方向',boundary:'政府公开文件提及的招引对象，仍需核实当前安排和园区承接条件。不能据此认定采购需求或投资意愿。'};
+  }
   var kinds={
     constraint:{label:'约束补链',boundary:'基于原文披露的实际需求或约束，提交时仍需明确具体诉求和适用条件。'},
     planned_development:{label:'规划培育',boundary:'依据正式规划形成的培育机会，不表示本地存在现实供给缺口。'},
@@ -8325,7 +8328,7 @@ function reportAnalyticalPriorities(state, topic){
   analysis.priorities.forEach(function(row){
     if(!row||row.state!=='reviewed_inference'||!Object.prototype.hasOwnProperty.call(scopes,row.scope))return;
     var opportunity=row.opportunity_type==null?'constraint':row.opportunity_type;
-    var kind=reportOpportunityInfo(opportunity);if(!kind)return;
+    var kind=reportOpportunityInfo(opportunity,row.basis_type);if(!kind)return;
     if(['focus','comparison','reason','action'].some(function(key){return typeof row[key]!=='string'||!row[key].trim();}))return;
     var focus=row.focus.trim();if(seen[focus]||!Array.isArray(row.evidence_ids)||!row.evidence_ids.length)return;
     var ids=[],valid=true;
@@ -8334,8 +8337,15 @@ function reportAnalyticalPriorities(state, topic){
       else if(ids.indexOf(id)<0)ids.push(id);
     });
     if(!valid||!ids.length)return;
+    var publicContext=[];
+    ids.forEach(function(id){
+      var ref=row.public_references&&row.public_references[id];
+      if(!ref||ref.focus!==focus||typeof ref.issuer!=='string'||!ref.section||typeof ref.section.quote!=='string')return;
+      var text=ref.issuer+' · '+ref.section.quote.trim().replace(/\s+/g,' ');
+      if(publicContext.indexOf(text)<0)publicContext.push(text);
+    });
     seen[focus]=true;
-    out.push({focus:focus,scope:row.scope,scopeLabel:scopes[row.scope],opportunity_type:opportunity,opportunityLabel:kind.label,opportunityBoundary:kind.boundary,comparison:row.comparison,reason:row.reason,action:row.action,
+    out.push({focus:focus,scope:row.scope,scopeLabel:scopes[row.scope],opportunity_type:opportunity,basis_type:row.basis_type,opportunityLabel:kind.label,opportunityBoundary:kind.boundary,publicContext:publicContext.join(' / '),comparison:row.comparison,reason:row.reason,action:row.action,
       evidence_ids:ids,sources:ids.map(function(id){return Object.assign({},sourceMap[id]);}),state:row.state,
       missing:Array.isArray(row.missing)?row.missing.filter(function(item){return typeof item==='string'&&item.trim();}):[]});
   });
@@ -10776,9 +10786,10 @@ function restoreActionItems(){
     directions+='<div class="industry-priority-grid">'+items.map(function(item,index){
       var sources=chainNodeSources({sources:item.sources});
       var opportunityType=item.opportunity_type||'constraint';
-      var kind=typeof reportOpportunityInfo==='function'?reportOpportunityInfo(opportunityType):null;
+      var kind=typeof reportOpportunityInfo==='function'?reportOpportunityInfo(opportunityType,item.basis_type):null;
+      if(!kind&&item.opportunityLabel)kind={label:item.opportunityLabel,boundary:item.opportunityBoundary};
       kind=kind||{label:opportunityType==='planned_development'?'规划培育':'约束补链',boundary:opportunityType==='planned_development'?'依据正式规划形成的培育机会，不表示本地存在现实供给缺口。':''};
-      return '<article class="industry-priority-card" data-opportunity-type="'+escapeChainText(opportunityType)+'"><span class="industry-priority-scope">'+escapeChainText(kind.label)+' · '+escapeChainText(item.scopeLabel)+'</span><h4>'+escapeChainText(item.focus)+'</h4><p class="industry-priority-reason"><strong>研判依据：</strong>'+escapeChainText(item.reason)+'</p><div class="industry-priority-basis"><strong>现有基础与条件</strong><p>'+escapeChainText(item.comparison)+'</p></div><div class="industry-priority-action"><strong>推进路径</strong><p>'+escapeChainText(item.action)+'</p></div>'+(kind.boundary?'<p class="industry-demand-boundary">'+escapeChainText(kind.boundary)+'</p>':'')+'<details><summary>原文依据 · '+sources.length+' 条</summary>'+sources.map(chainLayoutSourceHtml).join('')+'</details>'+industryDemandButtonHtml(p,item)+'</article>';
+      return '<article class="industry-priority-card" data-opportunity-type="'+escapeChainText(opportunityType)+'"><span class="industry-priority-scope">'+escapeChainText(kind.label)+' · '+escapeChainText(item.scopeLabel)+'</span><h4>'+escapeChainText(item.focus)+'</h4>'+(item.publicContext?'<p class="industry-priority-reason"><strong>原文出处</strong> '+escapeChainText(item.publicContext)+'</p>':'')+'<p class="industry-priority-reason"><strong>研判依据：</strong>'+escapeChainText(item.reason)+'</p><div class="industry-priority-basis"><strong>现有基础与条件</strong><p>'+escapeChainText(item.comparison)+'</p></div><div class="industry-priority-action"><strong>推进路径</strong><p>'+escapeChainText(item.action)+'</p></div>'+(kind.boundary?'<p class="industry-demand-boundary">'+escapeChainText(kind.boundary)+'</p>':'')+'<details><summary>原文依据 · '+sources.length+' 条</summary>'+sources.map(chainLayoutSourceHtml).join('')+'</details>'+industryDemandButtonHtml(p,item)+'</article>';
     }).join('')+'</div>';
   }else directions+='<p class="industry-priority-empty">当前报告尚未形成经来源复核的具体招引建议。已有明确诉求时，可以自行填写并提交招商需求。</p>';
   directions+='<div class="industry-custom-demand"><p class="industry-demand-boundary">'+(items.length?'也可按实际需要自定义招商需求，':'')+'所填诉求将以你提交的内容保存，不作为报告结论。</p><button type="button" class="industry-priority-submit" data-demand-source="user-direct" onclick="openDirectDemandComposer({fromReport:true})">'+(items.length?'自定义招商需求':'填写具体招商需求')+'</button></div></section>';

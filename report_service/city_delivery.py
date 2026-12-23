@@ -23,10 +23,14 @@ def verified(data):
 
 def _line(fact):
     parts = [fact.get(k) for k in ('period', 'subject', 'predicate', 'value')]
+    if fact.get('site') and fact.get('company') and fact['company'] != fact['subject']:
+        parts.insert(1, '（披露主体 ' + fact['company'] + '）')
     if (fact.get('location') and fact.get('location_basis') == 'explicit_site'
             and fact['location'] not in fact['subject']):
         parts.insert(2, '在' + fact['location'])
     line = ' '.join(part for part in parts if part)
+    if fact.get('industry_scope'):
+        line += f"（原文同句列示{fact['industry_scope']}）"
     if fact.get('supplier') and fact.get('buyer'):
         line += f"（供应方 {fact['supplier']}，采购方 {fact['buyer']}）"
     if fact.get('phase') == 'planned':
@@ -79,6 +83,7 @@ def _evidence(info, data, docs):
         row = {k:v for k,v in doc.items() if k not in ('text','hits')}
         row['excerpt'] = doc['text']
         row['excludedRanges'] = sorted([start,end] for uid,start,end in excluded if uid == doc['id'])
+        row['conflictRanges'] = sorted([start,end] for uid,start,end in disputed if uid == doc['id'])
         cost = len(encode(row).encode()) + 1
         if size + cost > MAX_EVIDENCE and doc['id'] not in required:
             # Do not split a long original or omit any approved citation.

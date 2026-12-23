@@ -107,6 +107,8 @@ def _merge_directions(metadata, text, topic, result, findings, verification, run
             sources.append(source)
             by_id[target] = source
     for row in priorities:
+        if row.get('public_references'):
+            row['public_references'] = {remap.get(sid, sid): ref for sid, ref in row['public_references'].items()}
         for key, value in list(row.items()):
             if key.endswith('_ids') and isinstance(value, list):
                 row[key] = [remap.get(sid, sid) for sid in value]

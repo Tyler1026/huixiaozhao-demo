@@ -7,9 +7,10 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime, timezone
+from functools import partial
 from urllib.parse import urlsplit
 
-from backend.public_originals import fetch_public_originals
+from backend import public_originals
 from backend.source_article import source_publication_date
 from .full_contract import canonical_url
 from .providers import _is_retrieval_timeout, validate_https_url
@@ -17,9 +18,12 @@ from .providers import _is_retrieval_timeout, validate_https_url
 _SEARCH_SECONDS = 40
 _FETCH_SECONDS = 25
 _RESULTS = 4
+_RESERVES = 3
+_DISCOVERY_CAP = 10
 _CACHE_SECONDS = 3600
 _MAX_CHARS = 120_000
 _RETRIEVALS = {'fetched', 'openai_discovery_original', 'exa_fulltext'}
+fetch_public_originals = partial(public_originals.fetch_public_originals, city=True)
 _PLAN = (
     ('government', '城市基础', '统计局 最新国民经济和社会发展统计公报 地区生产总值 规上工业 固定资产投资 财政收入 site:gov.cn'),
     ('government', '城市基础', '统计年鉴 常住人口 人才 就业 交通货运 物流枢纽 官方数据 site:gov.cn'),
@@ -65,6 +69,19 @@ def _url_key(url):
         return ''
 
 
+def is_placeholder(text):
+    """Exclude teaser mirrors and unrendered directories, not filed report summaries."""
+    if not isinstance(text, str):
+        return False
+    if (re.search(r'(?:\[摘要\]|【摘要】|内容摘要|摘要\s*[:：]|\babstract\b)', text[:2000], re.I)
+            and re.search(r'(?:阅读|查看|下载)全文|read full (?:text|article)', text, re.I)):
+        return True
+    if text.count('{{') >= 5:
+        fields = re.findall(r'\{\{[^{}\n]{1,200}\}\}', text)
+        return len(fields) >= 5 and sum(map(len, fields)) >= len(text) / 10
+    return False
+
+
 def _body(row):
     # The legacy search normalizer folds snippets and full text together.
     # Work on the original transport response and never upgrade a snippet.
@@ -76,6 +93,8 @@ def _body(row):
         return ''
     if re.match(r'\s*(?:access denied|403 forbidden|404 not found|请完成安全验证|验证码验证)', text, re.I):
         return ''
+    if is_placeholder(text):
+        return ''
     return text[:_MAX_CHARS]
 
 
@@ -85,8 +104,12 @@ def _document(row, retrieval):
         return None
     title = row.get('title')
     published = row.get('publishedDate') or row.get('published') or row.get('date')
-    scope = ('exa_text' if retrieval == 'exa_fulltext' else
-             'first_20_pages' if row.get('extraction_scope') == 'first_20_pages' else 'bounded_text')
+    scope = row.get('extraction_scope')
+    if retrieval == 'exa_fulltext':
+        scope = 'exa_text'
+    elif not isinstance(scope, str) or not re.fullmatch(
+            r'first_20_pages|pdf_pages_1_\d{1,2}_of_\d{1,3}(?:_truncated)?', scope):
+        scope = 'bounded_text'
     return dict(id=_digest(text), url=row['url'], urls=[row['url']], text=text,
                 title=title[:500] if isinstance(title, str) and title.strip() else row['url'],
                 published=source_publication_date(text, published),
@@ -144,12 +167,37 @@ def merge_documents(documents):
     return list(merged.values())
 
 
+def _ranked_sources(urls):
+    """Prefer distinct hosts, preserving discovery order within each round."""
+    seen, counts, ranked = set(), {}, []
+    for url in urls:
+        if not _url_key(url):
+            continue
+        parsed = urlsplit(url)
+        # Preserve article IDs, repeated parameters and their original encoding.
+        query = '&'.join(p for p in parsed.query.split('&') if not p.lower().startswith('utm_'))
+        clean = parsed._replace(query=query).geturl()
+        key = _url_key(clean)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        host = parsed.hostname.removeprefix('www.')
+        rank = counts.get(host, 0)
+        ranked.append((rank, clean))
+        counts[host] = rank + 1
+    return [{'url': url} for _, url in sorted(ranked, key=lambda item: item[0])]
+
+
 def _discover(provider, query):
     if getattr(provider, '_openai_search_first', False):
         # The provider's company_mode searches nationwide. For city research
         # keep the locality-bound prompt and fetch unique URLs after discovery.
-        urls = provider._auxiliary.discover(query, provider._request, max_sources=_RESULTS,
+        limit = getattr(provider, 'discovery_limit', None)
+        limit = min(_DISCOVERY_CAP, max(_RESULTS, limit)) if type(limit) is int else _RESULTS
+        urls = provider._auxiliary.discover(query, provider._request, max_sources=limit,
                                             company_mode=False)
+        if limit > _RESULTS:
+            return _ranked_sources(urls[:limit])
         return [{'url': u} for u in urls[:_RESULTS]]
     payload = provider._search(query, _RESULTS)
     web = payload.get('web')
@@ -174,7 +222,10 @@ def _inline_original(provider, row):
 def _batch(tasks, provider, cache, workers, pool, metrics, errors):
     futures = [pool.submit(_discover, provider, task['query']) for task in tasks]
     metrics['queries'] += len(futures)
-    _, late = wait(futures, timeout=_SEARCH_SECONDS)
+    budget = getattr(provider, 'search_deadline_seconds', None)
+    if type(budget) not in (int, float) or not budget > 0:
+        budget = _SEARCH_SECONDS
+    _, late = wait(futures, timeout=min(80, budget))
     for future in late:
         future.cancel()
     candidates = {}
@@ -191,6 +242,8 @@ def _batch(tasks, provider, cache, workers, pool, metrics, errors):
             results.append((task, rows))
         except Exception as error:
             errors[task['id']] = 'timeout' if _is_retrieval_timeout(error) else 'search_failed'
+            if errors[task['id']] == 'timeout':
+                metrics['search_timeouts'] += 1
     for rank in range(_RESULTS):
         for task, rows in results:
             if rank >= len(rows):
@@ -207,6 +260,63 @@ def _batch(tasks, provider, cache, workers, pool, metrics, errors):
             if candidate['doc'] is None:
                 candidate['doc'] = _inline_original(provider, row)
 
+    deadline = time.monotonic() + _FETCH_SECONDS
+    queues = [(task, rows[_RESULTS:]) for task, rows in results if len(rows) > _RESULTS]
+    # A single deadline includes the original four and all reserve downloads.
+    first_deadline = deadline - (_FETCH_SECONDS / 5 if queues else 0)
+    _fetch_candidates(candidates, provider, cache, workers, metrics, first_deadline)
+    if queues:
+        _recover(queues, candidates, provider, cache, workers, metrics, deadline)
+
+    documents = []
+    for key, candidate in candidates.items():
+        doc = candidate['doc']
+        if doc is not None:
+            doc['hits'] = candidate['hits']
+            documents.append(doc)
+            cache[key] = doc
+    for task in tasks:
+        matches = [c for c in candidates.values() if task in c['hits']]
+        if matches and not any(c['doc'] for c in matches):
+            reasons = {c.get('error', 'no_original') for c in matches}
+            errors[task['id']] = ('timeout' if 'timeout' in reasons else
+                                  reasons.pop() if len(reasons) == 1 else 'no_original')
+        elif not matches:
+            errors.setdefault(task['id'], 'no_original')
+    return documents
+
+
+def _recover(queues, candidates, provider, cache, workers, metrics, deadline):
+    """Try one extra URL per unserved task per round, never query the model again."""
+    def missing(task):
+        return not any(c['doc'] and task in c['hits'] for c in candidates.values())
+
+    eligible = [(task, rows) for task, rows in queues if missing(task)]
+    before = metrics['fetched']
+    for turn in range(_RESERVES):
+        active = [(task, rows) for task, rows in eligible if rows and missing(task)]
+        now = time.monotonic()
+        if not active or now >= deadline:
+            break
+        rounds_left = min(_RESERVES - turn, max(len(rows) for _, rows in active))
+        fresh = {}
+        for task, rows in active:
+            while rows:
+                url = rows.pop(0)['url']
+                key = _url_key(url)
+                if key not in candidates:
+                    fresh[key] = candidates[key] = {'url': url, 'hits': [], 'doc': None}
+                elif key not in fresh and not candidates[key]['doc']:
+                    # A failed URL from another task is not a new chance.
+                    continue
+                candidates[key]['hits'].append(task)
+                break
+        _fetch_candidates(fresh, provider, cache, workers, metrics, now + (deadline - now) / rounds_left)
+    metrics['backup_fetched'] += metrics['fetched'] - before
+    metrics['backup_recovered'] += sum(not missing(task) for task, _ in eligible)
+
+
+def _fetch_candidates(candidates, provider, cache, workers, metrics, deadline):
     pending = []
     for key, candidate in candidates.items():
         if candidate['doc'] is not None:
@@ -218,47 +328,46 @@ def _batch(tasks, provider, cache, workers, pool, metrics, errors):
         else:
             pending.append(key)
     metrics['urls'] += len(candidates)
-    deadline = time.monotonic() + _FETCH_SECONDS
     retrieval = 'openai_discovery_original' if getattr(provider, '_openai_search_first', False) else 'fetched'
     for start in range(0, len(pending), workers):
         group = pending[start:start + workers]
         timeout = threading.Event()
+        expired = set()
         rows = []
-        if time.monotonic() >= deadline:
+        now = time.monotonic()
+        if now >= deadline:
             timeout.set()
         else:
+            # Reserve a fair share for every remaining group. Fast downloads
+            # donate their unused time without increasing the batch deadline.
+            groups_left = (len(pending) - start + workers - 1) // workers
+            group_deadline = now + (deadline - now) / groups_left
             try:
                 metrics['fetched'] += len(group)
                 rows = fetch_public_originals([candidates[k]['url'] for k in group],
-                                              deadline=deadline, timed_out=timeout)
+                                              deadline=group_deadline, timed_out=timeout)
             except Exception as error:
                 if _is_retrieval_timeout(error):
                     timeout.set()
         for row in rows:
             key = _url_key(row.get('url')) if isinstance(row, dict) else None
             if key in group:
+                if row.get('error') == 'timeout':
+                    expired.add(key)
+                    continue
+                if row.get('error') in ('http_404', 'http_410', 'tls_certificate'):
+                    candidates[key]['error'] = row['error']
+                    metrics['fetch_' + row['error']] += 1
+                    continue
                 candidates[key]['doc'] = _document(row, retrieval)
+                if not candidates[key]['doc'] and is_placeholder(row.get('text')):
+                    metrics['placeholder_rejected'] += 1
         for key in group:
             if candidates[key]['doc'] is None:
                 metrics['rejected'] += 1
-                if timeout.is_set():
-                    for task in candidates[key]['hits']:
-                        errors[task['id']] = 'timeout'
-
-    documents = []
-    for key, candidate in candidates.items():
-        doc = candidate['doc']
-        if doc is not None:
-            doc['hits'] = candidate['hits']
-            documents.append(doc)
-            cache[key] = doc
-    successful = {hit['id'] for doc in documents for hit in doc['hits']}
-    for task in tasks:
-        if task['id'] in successful:
-            errors.pop(task['id'], None)
-        else:
-            errors.setdefault(task['id'], 'no_original')
-    return documents
+                if key in expired or timeout.is_set():
+                    metrics['fetch_timeouts'] += 1
+                    candidates[key]['error'] = 'timeout'
 
 
 def collect(tasks, provider, *, cache=None, max_workers=3):
@@ -268,7 +377,10 @@ def collect(tasks, provider, *, cache=None, max_workers=3):
     workers = max(1, min(int(max_workers), 3))
     cache = dict(cache or {})
     errors, documents = {}, []
-    metrics = dict(tasks=len(tasks), queries=0, urls=0, fetched=0, cache_hits=0, rejected=0)
+    metrics = dict(tasks=len(tasks), queries=0, urls=0, fetched=0, cache_hits=0, rejected=0,
+                   search_timeouts=0, fetch_timeouts=0, placeholder_rejected=0,
+                   fetch_http_404=0, fetch_http_410=0, fetch_tls_certificate=0,
+                   backup_fetched=0, backup_recovered=0)
     live = getattr(provider, '_live', provider)
     try:
         if not getattr(live, 'enabled', False):

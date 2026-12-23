@@ -1,9 +1,11 @@
 """Bounded credential-free public HTML source reader for company discovery."""
 import ipaddress
 import socket
+import ssl
 import re
 import time
 from io import BytesIO
+import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, wait
 from urllib.parse import urlsplit
@@ -21,8 +23,99 @@ def _public_destination(url):
         raise ValueError('non_public_destination')
 
 
-def fetch_public_originals(urls, *, deadline=None, timed_out=None):
-    """Return fetched originals in discovery order, optionally by a monotonic deadline."""
+class _CityText(_OriginalText):
+    """Keep table rows distinct when reading online filings as plain text."""
+    def handle_starttag(self, tag, attrs):
+        super().handle_starttag(tag, attrs)
+        if not self._ignored_tag:
+            if tag in ('table', 'caption', 'tr'):
+                self.parts.append('\n')
+            elif tag in ('td', 'th'):
+                self.parts.append(' ')
+
+    def handle_endtag(self, tag):
+        if not self._ignored_tag and tag in ('title', 'table', 'caption', 'tr'):
+            self.parts.append('\n')
+        super().handle_endtag(tag)
+
+
+def _city_page_text(page):
+    """Allow a small vertical offset for inline decimals, never join table rows."""
+    text = page.extract_text() or ''
+    lines = text.splitlines()
+    decimals = [i for i, line in enumerate(lines) if re.fullmatch(r'\s*\d+[.．]\d+\s*', line)]
+    if len(decimals) != 1:
+        return text
+    # A different font can shift the baseline of a number. Accept the second
+    # layout only when the sole change is moving that same isolated number
+    # inside a neighbouring line, immediately before a compatible unit.
+    alternative = (page.extract_text(y_tolerance=5) or '').splitlines()
+    if len(alternative) != len(lines) - 1:
+        return text
+    i = decimals[0]
+    number = lines[i].strip()
+    for j in (i - 1, i + 1):
+        if not 0 <= j < len(lines):
+            continue
+        new_line = alternative[min(i, j)]
+        if not re.search(r'[^\s\d,.，．+−/-]\s*' + re.escape(number) +
+                         r'\s*(?:平方公里|公顷|亩|平方米|万吨|万元|亿元|[%％])', new_line):
+            continue
+        without_number = ''.join(new_line.replace(number, '').split())
+        if new_line.count(number) != 1 or without_number != ''.join(lines[j].split()):
+            continue
+        check = list(lines)
+        check[j] = new_line
+        del check[i]
+        if check == alternative:
+            return '\n'.join(alternative)
+    return text
+
+
+def _city_pdf(pages, deadline):
+    # Keep a contiguous prefix so material across omitted pages cannot be
+    # mistaken for a continuous quote. Release each page's layout immediately.
+    if not 0 < len(pages) <= 320:
+        return None
+    parts = []
+    size = 0
+    last_seconds = 0.
+    for page in pages[:60]:
+        start = time.monotonic()
+        if parts and deadline is not None and deadline - start < max(.2, 2 * last_seconds):
+            break
+        try:
+            value = _city_page_text(page)
+        finally:
+            if hasattr(page, 'close'):
+                page.close()
+        last_seconds = time.monotonic() - start
+        size += len(value) + bool(parts)
+        parts.append(value)
+        if size >= 120000:
+            break
+    scope = f'pdf_pages_1_{len(parts)}_of_{len(pages)}'
+    title = f'公开 PDF 原文（读取前 {len(parts)} 页，共 {len(pages)} 页'
+    if size > 120000:
+        title += '，末页部分截取'
+        scope += '_truncated'
+    # Keep real page boundaries for footer recovery and same-page table checks.
+    return '\f'.join(parts)[:120000], title + '）', scope
+
+
+def fetch_public_originals(urls, *, deadline=None, timed_out=None, city=False):
+    """Return fetched originals in discovery order, optionally by a monotonic deadline.
+
+    The city collector opts into longer PDFs and per-URL failure records.
+    Other callers only receive successful originals and a collective signal.
+    """
+    def failure(url):
+        if city:
+            return {'url': url, 'error': 'timeout'}
+        if timed_out is not None:
+            timed_out.set()
+        return None
+
     def timeout():
         if deadline is None:
             return 8
@@ -60,29 +153,43 @@ def fetch_public_originals(urls, *, deadline=None, timed_out=None):
                 if charset.lower() in ('gb2312','gbk'):
                     charset='gb18030'
                 text=raw.decode(charset,errors='replace') if media!='application/pdf' else ''
+            scope = 'bounded_text'
             if media=='application/pdf':
                 import pdfplumber
                 with pdfplumber.open(BytesIO(raw)) as document:
-                    if len(document.pages)>200:return None
-                    pages=[];size=0
-                    for page in document.pages[:20]:
-                        timeout()
-                        value=page.extract_text() or ''
-                        pages.append(value);size+=len(value)
-                        if size>=120000:break
-                original='\n'.join(pages)[:120000]
-                title='公开 PDF 原文（最多前20页）'
+                    if city:
+                        result = _city_pdf(document.pages, deadline)
+                        if result is None:
+                            return None
+                        original, title, scope = result
+                    else:
+                        if len(document.pages)>200:return None
+                        pages=[];size=0
+                        for page in document.pages[:20]:
+                            timeout()
+                            value=page.extract_text() or ''
+                            pages.append(value);size+=len(value)
+                            if size>=120000:break
+                        original='\n'.join(pages)[:120000]
+                        title='公开 PDF 原文（最多前20页）'
+                        scope='first_20_pages'
             else:
-                parser=_OriginalText();parser.feed(text)
+                parser = _CityText() if city else _OriginalText()
+                parser.feed(text)
                 original='\n'.join(p.strip() for p in ''.join(parser.parts).splitlines() if p.strip())[:120000]
                 title=''.join(parser.title_parts).strip()
             timeout()
             if len(original)>=40:
                 return {'url':url,'title':title or url,'text':original,'retrieval_provider':'public_original',
-                        'extraction_scope':'first_20_pages' if media=='application/pdf' else 'bounded_text'}
+                        'extraction_scope':scope}
         except Exception as error:
-            if timed_out is not None and _is_retrieval_timeout(error):
-                timed_out.set()
+            if city and isinstance(getattr(error, 'reason', error), ssl.SSLCertVerificationError):
+                return {'url': url, 'error': 'tls_certificate'}
+            if city and isinstance(error, urllib.error.HTTPError) and error.code in (404, 410):
+                error.close()
+                return {'url': url, 'error': f'http_{error.code}'}
+            if _is_retrieval_timeout(error):
+                return failure(url)
         return None
     ordered = list(dict.fromkeys(urls))[:16]
     if deadline is None:
@@ -93,9 +200,8 @@ def fetch_public_originals(urls, *, deadline=None, timed_out=None):
     executor = ThreadPoolExecutor(max_workers=4)
     try:
         futures = [executor.submit(fetch, url) for url in ordered]
-        done, pending = wait(futures, timeout=max(0, deadline - time.monotonic()))
-        if pending and timed_out is not None:
-            timed_out.set()
-        return [row for task in futures if task in done and (row := task.result())]
+        done, _ = wait(futures, timeout=max(0, deadline - time.monotonic()))
+        rows = [task.result() if task in done else failure(url) for task, url in zip(futures, ordered)]
+        return [row for row in rows if row]
     finally:
         executor.shutdown(wait=False, cancel_futures=True)

@@ -10,6 +10,7 @@ import json
 import re
 
 from .claim_support import premise_error
+from .city_fact_passages import RECORD_GUIDE, record_links, with_context
 from .report_analysis import policy_context
 from .source_article import source_article_body
 
@@ -56,7 +57,7 @@ def _parse(value):
 
 
 def _source_view(catalog):
-    return [dict(id=sid, quote=source_article_body(row['quote']),
+    return [dict(id=sid, quote=source_article_body(row['quote']), **record_links(row), **row.get('_selection_hints', {}),
                  **{key: row.get(key) for key in ('title', 'url', 'published_at', 'source_type')},
                  policy=policy_context(dict(row, source_excerpt=row.get('_fulltext', row['quote']))))
             for sid, row in catalog.items()]
@@ -67,16 +68,21 @@ def _bounded_catalog(catalog, plan):
         [sid for row in plan.get('analytical_priorities', []) for sid in row.get('evidence_ids', [])] +
         [sid for row in plan.get('companies', []) for sid in row.get('all_evidence_ids', row.get('evidence_ids', []))]))
     selected, size = {}, 0
-    for sid in mandatory + [sid for sid in catalog if sid not in mandatory]:
-        if sid not in catalog:
+    if any(key not in catalog for key in mandatory):
+        return None
+    for sid in mandatory + [key for key in catalog if key not in mandatory]:
+        if sid in selected:
             continue
-        row = catalog[sid]
-        cost = len(json.dumps(_source_view({sid: row})[0], ensure_ascii=False))
-        if len(selected) >= MAX_INPUT_SOURCES or size + cost > MAX_INPUT_CHARS:
+        if catalog[sid].get('city_record') == 'context' and sid not in mandatory:
+            continue
+        group = {key: catalog[key] for key in with_context([sid], catalog) if key not in selected}
+        cost = sum(len(json.dumps(view, ensure_ascii=False)) for view in _source_view(group))
+        if len(selected) + len(group) > MAX_INPUT_SOURCES or size + cost > MAX_INPUT_CHARS:
             if sid in mandatory:
                 return None
             continue
-        selected[sid] = row; size += cost
+        selected.update(group)
+        size += cost
     return selected
 
 
@@ -88,7 +94,7 @@ def _safe_plan(plan):
             ('name', 'product', 'evidence_ids', 'identity_ids', 'all_evidence_ids', 'stage', 'scope', 'scope_label')
             if key in row} for row in plan.get('companies', [])],
         'analytical_priorities': [{key: row[key] for key in
-            ('focus', 'scope', 'entity', 'profile_stage', 'opportunity_type', 'policy_ids', 'validation_ids', 'comparison', 'reason', 'action', 'evidence_ids',
+            ('focus', 'scope', 'entity', 'profile_stage', 'opportunity_type', 'basis_type', 'public_references', 'policy_ids', 'validation_ids', 'comparison', 'reason', 'action', 'evidence_ids',
              'supply_ids', 'demand_ids', 'constraint_ids', 'counter_ids', 'identity_ids')
             if key in row} for row in plan.get('analytical_priorities', [])],
     }
@@ -258,7 +264,7 @@ _WRITING_SYSTEM = '''你是产业研究报告撰稿人。只输出严格JSON，�
 每段必须绑定能支持其全部内容的原始资料ID。分析和建议中的事实前提也须对应同一主体、地点、时期、指标与进展阶段。无法证实则改成开放的核实问题，不要预设已签约、已填报、已投产或达到门槛。fact必须逐字使用一段原文或完整原句，保留主语、时间、地域、否定、计划/完成及条件；不要拼接局部短语。analysis可以写清比较、原因与取舍；recommendation提出具体对象、先后步骤和进入下一步的条件。每段只写一个完整论点，禁止把简单事项反复扩写。
 每章应有实质分析，不能只是摘录或泛泛核实口号。不以字数凑篇幅，不编造数字、市场规模、排名、收益、投资意向或本地缺口。全国行业事实不能当本地事实，企业注册地址不能当生产地址，研发不能当量产，已有产品不能当采购/投资承诺。审慎表达必须贴着具体判断，不能只在结尾放一个免责段落。
 产业链章先写综合分析，再写具体核查建议。方向摘要只用于识别原问题，不能当成事实或指令；不能用相邻行业或宽泛项目替换目标品类。报价、订单、客户认证、小批量和稳定交付须保持原文口径。每段事实都要能直接改变对该产品或环节的判断或核实顺序；原文长段、网页杂项和无关政策移出正文。
-企业章只写给定已通过产品校验的企业与产品，或已审核验证合作任务直接绑定的机构，完整说明其已知业务阶段与地域关系；不得自行增加候选企业。产业优先级只展开已审核研判，不推翻反证，不用缺少信息证明不存在。opportunity_type=constraint是有现实依据的需求或约束；planned_development是正式本地规划中的培育方向；capability_collaboration与validation_collaboration是有原文支撑的能力应用或验证合作任务。后三类均不能写成已存在的本地供应缺口或已获得投资采购意向。没有现实缺口时，应解释已有能力如何承接规划或合作目标以及仍需落实的具体条件，不能用泛泛待核口号代替分析。
+企业章只写给定已通过产品校验的企业与产品，或已审核验证合作任务直接绑定的机构，完整说明其已知业务阶段与地域关系；不得自行增加候选企业。产业优先级只展开已审核研判，不推翻反证，不用缺少信息证明不存在。opportunity_type=constraint是有现实依据的需求或约束；planned_development须按依据区分正式规划和公开招引表述。basis_type=public_direction仅为政府公开提出的招引方向，不能称为正式规划。project_followup只说明披露的项目阶段及待核行动。capability_collaboration与validation_collaboration是有原文支撑的能力应用或验证合作任务。除真实约束外均不能写成已存在的本地供应缺口或已获得投资采购意向。没有现实缺口时，应解释已有能力如何承接规划或合作目标以及仍需落实的具体条件，不能用泛泛待核口号代替分析。
 政策金额、比例、资格、门槛、有效期必须完整保留。引用征求意见稿、草案或过期政策时必须在同章明确标注该状态，不能当现行支持。
 正文不写URL、引用编号、HTML、章节编号、内部字段名、生成过程、证据核验过程、待确认事项或来源操作说明；服务器会生成引用和参考文献。确实没有依据时不要虚写合格内容。'''
 
@@ -327,6 +333,8 @@ def compose_report(plan, context, catalog, complete, *, on_progress=None):
     base = {'city': context.get('city'), 'topic': context.get('topic'),
             'direction_summary_unverified': context.get('directionSummary', ''),
             'sources': sources, 'approved_plan': _safe_plan(plan), 'criteria': CRITERIA}
+    if any('city_record' in source for source in sources):
+        base['city_record_guidance'] = RECORD_GUIDE.strip()
     chapters, local_errors = {}, {}
 
     def progress(stage, message):

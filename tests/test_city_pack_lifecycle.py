@@ -98,6 +98,20 @@ class CityLifecycle(unittest.TestCase):
         self.assertEqual('ready', detail['status'], detail)
         return detail
 
+    def test_model_switch_reuses_bodies_but_not_prior_fact_approvals(self):
+        old = self.generate()
+        self.assertEqual(2, old['stats']['verified'])
+        self.provider.research_profile = 'new-review-policy'
+        fresh = self.generate()
+        self.assertEqual(0, fresh['stats']['reused'])
+        self.assertGreater(fresh['stats']['reviewCalls'], 0)
+        self.assertGreater(fresh['stats']['extractionCalls'], 0)
+        self.assertEqual('new-review-policy', fresh['metrics']['researchProfile'])
+        next_pack = self.generate()
+        self.assertEqual(2, next_pack['stats']['reused'])
+        self.assertEqual(0, next_pack['stats'].get('modelCalls', 0))
+        self.assertEqual(old['facts'], self.api('detail',id=old['id'])['pack']['facts'])
+
     def test_minimal_input_duplicate_and_recovered_lease(self):
         pack = self.api('create', city='湖州', province='浙江')['pack']
         self.assertEqual(pack['id'], self.api('create', city='湖州市', province='浙江省')['pack']['id'])

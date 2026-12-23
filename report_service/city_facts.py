@@ -11,8 +11,10 @@ import hashlib
 import json
 import re
 from decimal import Decimal
+from itertools import islice
 
 from backend.chain_document_links import document_links
+from .city_collect import is_placeholder
 
 _TOPICS = {
     '城市基础': ('government', '国民经济和社会发展统计公报 常住人口 地区生产总值 核定数'),
@@ -38,6 +40,18 @@ event 为主体及动作对象，例如某企业小批量交付某规格产品�
 动作保留计划、正在、已、小批量等限定，产品保留规格型号。采购不是生产，客户不是供应商，规划不是建成。
 主体向另一家公司采购或交付时照抄完整原句，主体填动作发起方，动作只填“采购”或“交付”等动词，对象填产品。
 地域用原文城市名，外地数据只能用于区域竞争。不可用发布日期代替统计期，事件时间不详填空字符串。
+先检查来源类型。跳转摘要、导航页、数据查询教程和其他城市的无关资料跳过。不可由相邻段落推断本市发生地。
+优先提取能够独立核实的下列事实。每篇先选最有明确证据的事项，不为凑数重复经济指标、摘录口号或规划愿景。
+- 正式通知、法规公告的发布动作归入政策规划。subject 取签章机关全称，predicate 取印发或公布，
+  value 为《文件全名》，period 取署名落款日期。引文保留正文中印发或公布的完整句子及署名和日期，
+  不能把通过、批准、施行、转载日期当作落款。只确认发文动作，不推断实施现状。
+- 释义、地址表有本地生产基地、工厂或厂区的确切地址时优先单列空间载体。subject 必须是完整基地名称，
+  predicate 为位于或坐落于，value 为包含市区县和门牌号的完整地址，period 留空，location 用原文市名。
+  引文逐字保留完整的“基地名指位于地址”这一行（含指字），不要拼接相邻地址或附上报告期。
+- 单独一项统计仅填一个数值含单位和上下限。明确统计期的全市指标需给完整期间和指标全称，保留原句，
+  城市须在正文明确。不得将增长率、排名或比较差额拼进 value，不用“今年”推断年份。
+- 只在同一表头、同一行、同一地域下关联企业、产品与数量。公司合计与单个园区各自独立，
+  不允许把全公司的产能、产能利用率、在建产能套到园区或基地。园区产品类别不能推断企业产量。
 一条事实只用一篇原文，尽量单句内写明主体、动作、对象和地域；同一份年报可分别引用释义、产品定义、实际交付三处，
 此时主体用法定全称，产品用完整规格名称。每段引文最多400字，逐字复制，不改标点。无可靠事实也必须返回 {"facts":[]}，不得返回裸数组或空对象。
 """
@@ -46,6 +60,8 @@ _REVIEW = _UNTRUSTED + """
 逐项核对主体及子公司、实际发生地域、产品规格、供需角色、日期和数字单位、完整条件与否定更正，
 只要缺一项、存在歧义或上下文不足即 pending。明确相反的证据为 conflict。全部对应才可选 supported。
 法定名称中的地名仅为身份线索，name_only 不表示本地生产。交付不代表本地量产。规划、建设、建成与运营不得替换。
+对于署名发文只核发文机关、文件、发文动作与落款日期，区别其他程序节点。对于基地地址只核该地址，
+报告期不代表投产时间。检查表头、行列和单位，企业总体数据不可归属到相邻表格的单个基地或园区。
 不要改写任何字段，不要补充事实。逐一返回全部 id。
 """
 _SIGNALS = re.compile(r'统计|总值|增长|达[到0-9]|亿元|万[人吨亩]|公顷|平方米|产值|产量|交付|投产|建成|'
@@ -77,32 +93,52 @@ def _originals(documents):
     return {d['id']: d for d in documents if isinstance(d, dict)
             and isinstance(d.get('id'), str) and d['id']
             and d.get('retrieval') in _ORIGINAL
-            and isinstance(d.get('text'), str) and d['text'].strip()}
+            and isinstance(d.get('text'), str) and d['text'].strip()
+            and not is_placeholder(d['text'])}
 
 
-def _passages(text, city, budget=4800):
-    """Diversify windows across a long filing, including the glossary and updates."""
+def _passages(text, city, budget=18000):
+    """Keep full short sources. Longer sources use disjoint, verbatim windows."""
     if len(text) <= budget:
         return [text]
-    buckets = {}
-    for match in _SIGNALS.finditer(text):
-        buckets.setdefault(match[0][:2], []).append(match.start())
-    slots = [0]
-    # Reserve space for disjoint cross-page roles before repeated statistics.
-    for pattern in (r'(?:指|以下简称).{0,45}(?:公司|企业)|有限公司[（(]简称',
-                    r'小批量交付|已交付|已投产|已量产', r'主要产品|主营|产品以',
-                    re.escape(city.removesuffix('市'))):
-        hit = re.search(pattern, text)
-        if hit:
-            slots.append(max(0, hit.start() - 210))
-    slots += [max(0, values[i] - 210) for i in range(2) for values in buckets.values() if len(values) > i]
-    starts = []
-    for start in slots:
-        if all(abs(start - x) >= 400 for x in starts):
-            starts.append(start)
-        if len(starts) >= budget // 600:
-            break
-    return [text[i:i + 600] for i in sorted(starts)]
+    size = min(1200, budget)
+    if size <= 0:
+        return []
+    place = re.escape(city.removesuffix('市'))
+    # Preserve context around titles, signatures, table headings and qualifiers.
+    # Round-robin across signals so a long table can't crowd out other sections.
+    patterns = (place, r'指\s*(?:位于|坐落于)|生产基地|厂区地址',
+                r'现将《|现予公布|印发给|人民政府办公室', r'更正|撤回|不再|终止|延期',
+                r'(?:指|以下简称).{0,45}(?:公司|企业)|有限公司[（(]简称',
+                r'小批量交付|已交付|已投产|已量产', r'主要产品|主营|产品以',
+                r'上游|供应商|主要客户|采购|招标', r'产能利用率|在建产能|主要化工园区',
+                r'统计公报|全市|规上工业|产业增加值', _SIGNALS)
+    buckets = [[m.start() for m in islice(re.finditer(rx, text), 64)] for rx in patterns]
+    starts = [0]
+    for rank in range(max(map(len, buckets))):
+        for hits in buckets:
+            if rank >= len(hits) or (len(starts) + 1) * size > budget:
+                continue
+            pos = hits[rank]
+            start = min(len(text) - size, max(0, pos - size // 3))
+            for old in sorted(starts):
+                if old < start + size and start < old + size:
+                    if old <= pos < old + size - 200:
+                        break
+                    start = old + size if pos >= old else old - size
+            if (0 <= start <= len(text) - size and start <= pos < start + size
+                    and all(abs(start - old) >= size for old in starts)):
+                starts.append(start)
+    # Joining adjacent windows keeps complete sentences across their boundary.
+    passages = []
+    end = -1
+    for start in sorted(starts):
+        if end == start:
+            passages[-1] += text[start:start + size]
+        else:
+            passages.append(text[start:start + size])
+        end = start + size
+    return passages
 
 
 def _span(doc, quote):
@@ -397,17 +433,198 @@ def _literal_bind(row, doc, span, province, city):
     return ''
 
 
+def _unsafe_record(doc, start, end):
+    """Keep surrounding disclaimers even when the candidate quotes only one row."""
+    body = doc['text'][start:end]
+    before = _compact(doc['text'][max(0, start - 96):start])
+    after = _compact(doc['text'][end:end + 80]).lstrip('。；;，,！？!?')
+    return (_DENIAL.search(body) or _UNCERTAIN.search(body) or _INSTRUCTION.search(body)
+            or re.search(r'草案|模板|举例|假设|样例|示例|虚构|拟稿|征求意见稿|作废|已废止', before + body)
+            or _INSTRUCTION.search(before) or _RETRACT.match(after)
+            or re.match(r'(?:(?:以上|上述|该|此)(?:内容|文件|通知|公告|地址|信息)?)*(?:已撤销|已废止|无效|作废|仅供示例|有误)', after))
+
+
+def _signed_policy(row, doc, city):
+    """A dated signature belongs to the immediately preceding issuance clause only."""
+    if (row['kind'] != 'event' or row['topic'] != '政策规划'
+            or row['predicate'] not in ('印发', '公布')
+            or not re.fullmatch(re.escape(_local(city)) + r'市(?:人民政府(?:办公室)?|人民代表大会常务委员会|人大常委会)', row['subject'])
+            or not re.fullmatch(r'《[^《》\r\n]{2,100}》', row['value'])
+            or not re.fullmatch(r'(?:19|20)\d\d年(?:0?[1-9]|1[012])月(?:0?[1-9]|[12]\d|3[01])日', row['period'])):
+        return False
+    signature = re.compile(r'(?m)^(?P<clause>[^\r\n]{2,310})\r?\n[ \t]*'
+                           + re.escape(row['subject']) + r'\s+' + re.escape(row['period']) + r'[ \t\r]*$')
+    title = re.escape(_compact(row['value']))
+    if row['predicate'] == '印发':
+        pattern = r'现将' + title + r'印发(?:给你们)?(?:[，,]请[^。；;《》]{1,60})?。'
+    else:
+        # Approval and commencement dates in the body are not issuance dates.
+        pattern = (r'(?:[^。；;《》]{1,96}通过的)?' + title
+                   + r'(?:[，,]已于[^。；;《》]{1,96}批准)?[，,]现予公布'
+                   + r'(?:[，,]自[^。；;《》]{1,32}起施行)?。')
+    for match in signature.finditer(doc['text']):
+        body = _compact(match['clause'])
+        if (not re.fullmatch(pattern, body) or _unsafe_record(doc, *match.span())
+                or not any(ref['start'] < match.end('clause') and ref['end'] > match.start()
+                           and row['value'] in ref['quote'] and row['predicate'] in ref['quote']
+                           for ref in row['evidence'])):
+            continue
+        evidence = _span(doc, match[0].strip())
+        if evidence and evidence['start'] == match.start() + len(match[0]) - len(match[0].lstrip()):
+            row['evidence'] = [evidence]
+            _details(row, 'policy', 'territory')
+            return True
+    return False
+
+
+def _site_definition(row, doc, province, city):
+    """Only recognize the address in the same glossary row as the named site.
+
+    HTML tables may flatten into a single line. Require an explicit preceding
+    boundary and the complete end of the address, not just a substring.
+    """
+    if (row['kind'] != 'event' or row['topic'] not in ('空间载体', '存量企业')
+            or row['predicate'] not in ('位于', '坐落于')
+            or not re.fullmatch(r'[\u3400-\u9fffA-Za-z0-9（）()·]{2,56}(?:生产基地|工厂|厂区)', row['subject'])):
+        return False
+    address = row['value']
+    target = _local(city) + '市'
+    if address.count('号') != 1 or re.search(r'指|位于|坐落于|变更为|迁至', address):
+        return False
+    if not re.fullmatch(r'(?:' + re.escape(province) + ')?' + re.escape(target)
+                        + r'[\u3400-\u9fffA-Za-z0-9（）()·-]{2,72}[0-9０-９]+号', address):
+        return False
+    place = row['location']
+    if (_local(place) != _local(city) and not (
+            re.fullmatch(re.escape(target) + r'[\u3400-\u9fff]{1,12}[区县市]', place)
+            and address.removeprefix(province).startswith(place))):
+        return False
+    if row['period']:
+        # A reporting interval can be identified as metadata but never as the
+        # start date, commissioning date or operating period of this address.
+        if not (re.fullmatch(r'\d{4}年\d{1,2}月\d{1,2}日至\d{4}年\d{1,2}月\d{1,2}日', row['period'])
+                and any('报告期指' + row['period'] in _compact(r['quote']) for r in row['evidence'])):
+            return False
+    name = re.escape(row['subject'])
+    boundary = r'(?:^|(?<=[。；;\n|｜])|(?<=\d号))'
+    term = boundary + r'[ \t]*' + name + r'\s*指\s*(?:位于|坐落于)'
+    definitions = list(re.finditer(term, doc['text']))
+    if len(definitions) != 1:
+        return False
+    match = definitions[0]
+    record = re.compile(name + r'\s*指\s*' + row['predicate'] + r'\s*' + re.escape(address)
+                        + r'(?=$|[。；;\n\r|｜]|[\u3400-\u9fffA-Za-z0-9（）()·]{2,32}\s*指)')
+    start = match.start() + len(match[0]) - len(match[0].lstrip())
+    hit = record.match(doc['text'], start)
+    if (not hit or _unsafe_record(doc, *hit.span())
+            or _PLANNED.search(hit[0]) or not any(
+                ref['start'] <= hit.start() and ref['end'] >= hit.end() for ref in row['evidence'])):
+        return False
+    evidence = _span(doc, hit[0])
+    if not evidence or evidence['start'] != hit.start():
+        return False
+    row.update(evidence=[evidence], location=target, period='')
+    _details(row, 'site', 'address', row['subject'])
+    return True
+
+
+def _official_local_stat(row, doc, province, city):
+    """Resolve 全市 in a dated, single-metric statement, never from metadata alone."""
+    from urllib.parse import urlsplit
+
+    if row['kind'] != 'stat' or row['topic'] not in ('城市基础', '产业基础', '存量企业'):
+        return False
+    try:
+        source = urlsplit(doc.get('url') or '')
+        if source.scheme != 'https' or not (source.hostname or '').endswith('.gov.cn'):
+            return False
+    except (TypeError, ValueError):
+        return False
+    local = _local(city)
+    if (_local(row['location']) != local or row['subject'] not in ('全市', local, local + '市')
+            or not re.fullmatch(r'(?:19|20)\d{2}年(?:(?:0?[1-9]|1[012])月(?:至(?:0?[1-9]|1[012])月)?|'
+                                r'[上下]半年|第[一二三四1-4]季度)?', row['period'])):
+        return False
+    # The heading must be part of the archived body. Competing city names,
+    # comparative reporting and summaries all invalidate this resolution.
+    text = doc['text']
+    other = text.replace(local + '市', '').replace('全市', '')
+    if re.search(r'(?<!城)市(?!场|级)|多地|各地|两地|对比|相比|走访|考察|\[摘要\]|【摘要】|阅读全文', other):
+        return False
+    heading = re.search(r'(?m)^(?:' + re.escape(province.removesuffix('省')) + r'省?)?'
+                        + re.escape(local) + r'市?[：:][^\r\n]{2,120}$', text[:1200])
+    if not heading:
+        return False
+    head = _span(doc, heading[0])
+    if not head:
+        return False
+
+    prefix = re.escape(row['period']) + r'[，,]全市'
+    for ref in row['evidence']:
+        quote = ref['quote']
+        if ref['start'] <= heading.end() or row['predicate'] not in quote or row['value'] not in quote:
+            continue
+        period_match = re.search(prefix, quote)
+        if not period_match:
+            continue
+        pos = ref['start'] + period_match.start()
+        start = text.rfind('\n', 0, pos) + 1
+        end = text.find('。', pos)
+        if end < 0 or end - start >= 400 or '\n' in text[start:end]:
+            continue
+        paragraph = _span(doc, text[start:end + 1])
+        if not paragraph or paragraph['start'] != start or _unsafe_record(doc, start, end + 1):
+            continue
+        context, _, statement = _compact(paragraph['quote'][:-1]).rpartition('。')
+        # The city must act in the immediately preceding sentence. A list of
+        # explicitly year-labelled new registrations can follow that anchor.
+        actor = re.escape(local) + r'市?(?:积极|持续|加快|大力|推进|制定|出台|实施|深入|着力|推动|开展|坚持|聚焦|围绕|构建)'
+        if (not re.search(r'(?:^|[，,。])' + actor + r'[^。]+(?:。\d{4}年[，,](?:新认定|新登记|新增)[^。]+)?$', context)
+                or re.search(r'调研|学习|外地|兄弟|借鉴|交流|参访|赴|全县|全区|对接|合作', context)
+                or _PLANNED.search(statement)):
+            continue
+        match = re.match(prefix, statement)
+        if not match or text[pos:end + 1] not in quote:
+            continue
+        if not _stat_relation(statement[match.end():], row['predicate'], row['value']):
+            continue
+        row.update(subject=local, location=local, evidence=[head, paragraph])
+        _details(row, 'statistic', 'territory')
+        return True
+    return False
+
+
 def _bind(row, docs, province, city):
+    from .city_filing_records import bind_filing
+    from .city_table_records import bind_table
+    from .city_industry_records import bind_industry
+
     if len({ref['doc_id'] for ref in row['evidence']}) != 1:
         return '不能把不同原文中的身份、产品和经营事件拼成一个事实。'
     if not all(len(row[k]) >= 2 for k in ('subject', 'predicate', 'value', 'location')):
         return '主体、指标、对象或地域不完整。'
+    doc = docs[row['evidence'][0]['doc_id']]
     location = row['location']
+    if _site_definition(row, doc, province, city):
+        return ''
+    if row['kind'] == 'stat' and '产能' in row['predicate'] and any(
+            re.search(r'产能情况.*?园区.{0,8}产品种类', _compact(ref['quote'])) for ref in row['evidence']):
+        return '产能表与园区产品表不能跨表拼接，须核实同一基地的产能口径。'
     if _local(location) != _local(city):
         if row['topic'] != '区域竞争' or not re.fullmatch(r'[\u3400-\u9fff]{2,12}[市县区]', location):
             return '原文地域不属于目标城市。'
-    doc = docs[row['evidence'][0]['doc_id']]
-    if _linked_delivery(row, doc, location) or _bulletin(row, doc):
+    # Once a structured record is recognized, an ambiguous interpretation must
+    # not get a second chance via a loose substring from the same document.
+    for bind, failure in (
+        (bind_industry, '无法确认产业统计的发布主体、范围、期间或指标。'),
+        (bind_table, '无法唯一核对同一厂区、年度、指标列和单位。'),
+        (bind_filing, '无法唯一核对同一份披露中的主体、交易角色、时间与进度。'),
+    ):
+        result = bind(row, doc, province, city)
+        if result is not None:
+            return '' if result else failure
+    if (_signed_policy(row, doc, city) or _linked_delivery(row, doc, location)
+            or _bulletin(row, doc) or _official_local_stat(row, doc, province, city)):
         return ''
     reasons = []
     for span in row['evidence']:
@@ -423,9 +640,22 @@ _OPERATION = re.compile(r'(量产|生产|交付|投产|建成|开工|供货|采�
 
 def _counter_pattern(row):
     action = _OPERATION.search(row['predicate'])
-    if row['kind'] != 'event' or not action or not row['subject'] or not row['value']:
+    if row['kind'] != 'event' or not row['subject'] or not row['value']:
         return None
     period, actor, value = (re.escape(_compact(row[k])) for k in ('period', 'subject', 'value'))
+    if row.get('phase') in ('certification', 'customer_change', 'contract') and period:
+        month = period.removesuffix('起') + '起?'
+        before = r'(?:(?:截至)?' + month + r'[，,]?' + actor + '|' + actor + r'[于自]' + month + ')'
+        negative = r'(?:尚未|未能|并未|未|没有|仍未)'
+        if row['phase'] == 'customer_change':
+            origin = row['predicate'].removeprefix('直接客户由').removesuffix('变更为')
+            denied = r'的?直接客户' + negative + '由' + re.escape(origin) + '变更为'
+        else:
+            verbs = r'(?:签订|签署)' if row['phase'] == 'contract' else r'(?:完成|取得|通过)'
+            denied = negative + verbs
+        return re.compile('^' + before + denied + value + r'[。；;]?$')
+    if not action:
+        return None
     denied = r'(?:尚未|并未|未能|没有|未|已停止|已终止|已取消)(?:实际|正式|实现|小批量|批量)?' + action[1]
     return re.compile('^' + period + r'[，,]?' + actor + r'(?:的?' + value + r'[，,]?' + denied
                       + '|' + denied + value + r')[。；;]?$')
@@ -511,14 +741,25 @@ def review(candidates, documents, province, city, complete):
     return list(results.values())
 
 
+# These additional units are only for comparing already validated observations.
+# They must not expand the ordinary sentence-matching rule.
+_TABLE_NUMBER = re.compile(r'(?P<num>(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)'
+                           r'(?P<scale>亿|万|千)?(?P<unit>支|只|升|根|卷|瓶|[kMG]?Wh)')
+
+
 def _normal_value(row):
     value = _compact(row['value'])
-    match = _NUMBER.fullmatch(value) if row['kind'] == 'stat' else None
+    match = (_NUMBER.fullmatch(value) or _TABLE_NUMBER.fullmatch(value)) if row['kind'] == 'stat' else None
     if not match:
         return value
     scale = {'万亿': 12, '亿': 8, '万': 4, '千': 3, None: 0}
     amount = Decimal(match['num'].replace(',', '').replace('−', '-'))
-    return (match['bound'] or '', amount.scaleb(scale[match['scale']]), match['unit'].replace('％', '%'))
+    unit = match['unit'].replace('％', '%')
+    power = scale[match['scale']]
+    if unit.endswith('Wh'):
+        power += {'Wh': 0, 'kWh': 3, 'MWh': 6, 'GWh': 9}[unit]
+        unit = 'Wh'
+    return (match.groupdict().get('bound') or '', amount.scaleb(power), unit)
 
 
 def merge_facts(facts):
@@ -534,9 +775,10 @@ def merge_facts(facts):
         location = _local(row['location'])
         if _local(subject) == location:
             subject = location
-        base = (row['kind'], subject, _compact(row['predicate']), row['period'], location,
+        base = (row['kind'], subject, _compact(row['predicate']), _compact(row['period']), location,
                 row.get('phase', ''), row.get('location_basis', ''), row.get('site', ''),
-                row.get('supplier', ''), row.get('buyer', ''))
+                row.get('company', ''), row.get('supplier', ''), row.get('buyer', ''),
+                row.get('industry_scope', ''))
         value = _normal_value(row)
         key = (base, value)
         if row['status'] == 'pending':
