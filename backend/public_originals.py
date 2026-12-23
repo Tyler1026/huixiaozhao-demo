@@ -8,7 +8,7 @@ from io import BytesIO
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, wait
-from urllib.parse import urlsplit
+from urllib.parse import quote, urljoin, urlsplit
 from report_service.providers import _is_retrieval_timeout, validate_https_url
 from report_service.openai_auxiliary import _OriginalText
 
@@ -25,6 +25,29 @@ def _public_destination(url):
 
 class _CityText(_OriginalText):
     """Keep table rows distinct when reading online filings as plain text."""
+    def __init__(self, page_url=None):
+        super().__init__()
+        self.page_url = page_url
+        self.attachments = []
+
+    def _pdf_link(self, href):
+        # Discovery only. The normal reader checks DNS and every redirect at fetch time.
+        if not href or len(href) > 4096 or re.search(r'[\x00-\x1f\\]', href):
+            return
+        try:
+            link = urlsplit(urljoin(self.page_url, href.strip()))
+            if (not link.path.lower().endswith('.pdf') or link.port not in (None, 443)
+                    or '@' in link.netloc or not re.fullmatch(r'(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*',
+                                                               link.hostname or '')):
+                return
+            url = link._replace(fragment='', path=quote(link.path, safe="/%:;=&$+@!,-_.*~()"),
+                                query=quote(link.query, safe="/%:;=&$+@!?,-_.*~()")).geturl()
+            validate_https_url(url)
+        except ValueError:
+            return
+        if len(url) <= 4096 and url not in self.attachments:
+            self.attachments.append(url)
+
     def handle_starttag(self, tag, attrs):
         super().handle_starttag(tag, attrs)
         if not self._ignored_tag:
@@ -32,6 +55,8 @@ class _CityText(_OriginalText):
                 self.parts.append('\n')
             elif tag in ('td', 'th'):
                 self.parts.append(' ')
+            elif tag == 'a' and self.page_url and len(self.attachments) < 2:
+                self._pdf_link(dict(attrs).get('href'))
 
     def handle_endtag(self, tag):
         if not self._ignored_tag and tag in ('title', 'table', 'caption', 'tr'):
@@ -139,6 +164,9 @@ def fetch_public_originals(urls, *, deadline=None, timed_out=None, city=False):
             with urllib.request.build_opener(Redirect()).open(req,timeout=timeout()) as response:
                 timeout()
                 media=response.headers.get_content_type()
+                page_url = None
+                if city and media == 'text/html':
+                    page_url = response.geturl() if hasattr(response, 'geturl') else url
                 if media not in ('text/html','text/plain','application/pdf'):
                     return None
                 maximum=4_000_000 if media=='application/pdf' else 1_000_000
@@ -154,6 +182,7 @@ def fetch_public_originals(urls, *, deadline=None, timed_out=None, city=False):
                     charset='gb18030'
                 text=raw.decode(charset,errors='replace') if media!='application/pdf' else ''
             scope = 'bounded_text'
+            attachments = []
             if media=='application/pdf':
                 import pdfplumber
                 with pdfplumber.open(BytesIO(raw)) as document:
@@ -174,14 +203,20 @@ def fetch_public_originals(urls, *, deadline=None, timed_out=None, city=False):
                         title='公开 PDF 原文（最多前20页）'
                         scope='first_20_pages'
             else:
-                parser = _CityText() if city else _OriginalText()
+                parser = _CityText(page_url) if city else _OriginalText()
                 parser.feed(text)
+                if city:
+                    attachments = parser.attachments
                 original='\n'.join(p.strip() for p in ''.join(parser.parts).splitlines() if p.strip())[:120000]
                 title=''.join(parser.title_parts).strip()
             timeout()
-            if len(original)>=40:
-                return {'url':url,'title':title or url,'text':original,'retrieval_provider':'public_original',
-                        'extraction_scope':scope}
+            if len(original) < 40:
+                return {'url': url, 'attachments': attachments} if attachments else None
+            row = {'url': url, 'title': title or url, 'text': original, 'retrieval_provider': 'public_original',
+                   'extraction_scope': scope}
+            if attachments:
+                row['attachments'] = attachments
+            return row
         except Exception as error:
             if city and isinstance(getattr(error, 'reason', error), ssl.SSLCertVerificationError):
                 return {'url': url, 'error': 'tls_certificate'}

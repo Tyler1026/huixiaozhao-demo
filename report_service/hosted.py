@@ -226,6 +226,7 @@ def readiness(environ):
 def engine_status(environ=None):
     """Safe process/configuration status; does not claim successful research."""
     env = os.environ if environ is None else environ
+    from .city_model import research_mode
     config = readiness(env)
     with _supervisor_lock:
         state = _supervisor_state
@@ -234,6 +235,7 @@ def engine_status(environ=None):
         process = state['process'] if active else None
         worker = bool(process is not None and process.poll() is None)
     return {'engine': 'standalone',
+            'city_research_mode': research_mode(env),
             'search_provider': 'openai' if env.get('HXZ_PRIMARY_PROVIDER') == 'openai' else
                 (configured_environment(env).get('HXZ_SEARCH_PROVIDER') or 'brave'),
             'configured': config['ready'], 'missing': config['missing'],
