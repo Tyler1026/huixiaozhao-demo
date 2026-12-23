@@ -324,6 +324,10 @@ def _fetch_candidates(candidates, provider, cache, workers, metrics, deadline):
         cached = _cached(cache, candidate['url'], candidate['hits'][0])
         if cached:
             candidate['doc'] = cached
+            # The read cache keeps attachment pointers outside the public
+            # document. A failed PDF read must not be hidden by a cached page.
+            if 'tier' in candidate['hits'][0]:
+                candidate['attachments'] = cache.get(('pdf', key), [])
             metrics['cache_hits'] += 1
         else:
             pending.append(key)
@@ -359,7 +363,12 @@ def _fetch_candidates(candidates, provider, cache, workers, metrics, deadline):
                     candidates[key]['error'] = row['error']
                     metrics['fetch_' + row['error']] += 1
                     continue
-                candidates[key]['doc'] = _document(row, retrieval)
+                source = retrieval
+                if candidates[key]['hits'][0].get('tier') in ('high', 'max'):
+                    source = 'fetched'
+                if row.get('attachments'):
+                    candidates[key]['attachments'] = row['attachments']
+                candidates[key]['doc'] = _document(row, source)
                 if not candidates[key]['doc'] and is_placeholder(row.get('text')):
                     metrics['placeholder_rejected'] += 1
         for key in group:
@@ -373,7 +382,9 @@ def _fetch_candidates(candidates, provider, cache, workers, metrics, deadline):
 def collect(tasks, provider, *, cache=None, max_workers=3):
     """Collect a bounded batch of public tasks. Cache and caller inputs stay immutable."""
     started = time.monotonic()
-    tasks = [{k: task[k] for k in ('id', 'channel', 'topic', 'query')} for task in tasks]
+    routed = bool(tasks and tasks[0].get('tier') and getattr(provider, 'tiered', False))
+    fields = ('id', 'channel', 'topic', 'query') + (('tier', 'number', 'parent') if routed else ())
+    tasks = [{k: task[k] for k in fields if k in task} for task in tasks]
     workers = max(1, min(int(max_workers), 3))
     cache = dict(cache or {})
     errors, documents = {}, []
@@ -390,13 +401,23 @@ def collect(tasks, provider, *, cache=None, max_workers=3):
     except (AttributeError, ValueError):
         errors.update((task['id'], 'configuration') for task in tasks)
     else:
-        pool = ThreadPoolExecutor(max_workers=workers)
-        try:
-            for start in range(0, len(tasks), workers):
-                documents.extend(_batch(tasks[start:start + workers], live, cache, workers, pool, metrics, errors))
-        finally:
-            pool.shutdown(wait=False, cancel_futures=True)
+        if routed:
+            from .city_routing import collect as routed_collect
+            documents = routed_collect(tasks, live, cache, metrics, errors)
+        else:
+            documents = _ordinary(tasks, live, cache, workers, metrics, errors)
     documents = merge_documents(documents)
     metrics.update(documents=len(documents), failed=len(errors),
                    elapsed_ms=int((time.monotonic() - started) * 1000))
     return dict(documents=documents, errors=[{'id': k, 'code': v} for k, v in errors.items()], metrics=metrics)
+
+
+def _ordinary(tasks, live, cache, workers, metrics, errors):
+    documents = []
+    pool = ThreadPoolExecutor(max_workers=workers)
+    try:
+        for start in range(0, len(tasks), workers):
+            documents.extend(_batch(tasks[start:start + workers], live, cache, workers, pool, metrics, errors))
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+    return documents

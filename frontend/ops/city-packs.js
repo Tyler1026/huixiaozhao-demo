@@ -156,7 +156,33 @@ var opsCityPacks=(function(){
     var command='opsCityPacks.'+method+'('+(id?JSON.stringify(id):'')+')';
     return '<button type="button" class="ops-ui-button'+(primary?' is-primary':'')+'" onclick="'+esc(command)+'"'+(page.loading?' disabled':'')+'>'+esc(name)+'</button>';
   }
-  function summary(pack){
+  function researchUsage(metrics){
+    var rows=metrics&&metrics.searchReceipts;
+    if(!Array.isArray(rows)||!rows.length)return '';
+    var attempts=0,issues=[];
+    var tiers=[['high','DeepSeek High'],['max','DeepSeek Max'],['gpt','GPT']].map(function(pair){
+      var calls=rows.filter(function(r){return r&&r.tier===pair[0];});
+      var originals=0,links=0,denied=false;
+      calls.forEach(function(r,index){
+        if(r.httpStatus===401||r.httpStatus===403){
+          if(!r.id||!calls.slice(index+1).some(function(next){return next.id===r.id;}))denied=true;
+        }
+        else if(Array.isArray(r.documents)&&r.documents.length)originals++;
+        else if(Array.isArray(r.candidateIds)&&r.candidateIds.length)links++;
+      });
+      attempts+=calls.length;
+      if(denied)issues.push(pair[1]);
+      var results=calls.length?'（取得原文 '+originals+'，'+(links?'仅有链接 '+links+'，':'')+'失败 '+(calls.length-originals-links)+'）':'';
+      return '<span>'+pair[1]+' '+calls.length+' 次'+results+'</span>';
+    });
+    if(!attempts)return '';
+    var cost=metrics.cost||{};
+    var metered=Number.isFinite(cost.estimatedCNY)&&cost.estimatedCNY>=0&&Number.isSafeInteger(cost.unmetered)&&cost.unmetered>=0;
+    return '<div class="pack-line">联网检索'+tiers.join('')+'</div>'+
+      (issues.length?'<p class="pack-warning">'+issues.join('、')+' 配置异常，请检查接口密钥和访问权限。</p>':'')+
+      (metered?'<p>城市包已计量部分估算费用 ¥'+cost.estimatedCNY.toFixed(2)+' · 未计量 '+cost.unmetered+' 次</p>':'');
+  }
+  function summary(pack,showUsage){
     var s=pack.stats||{},details=[['documents','份资料'],['verified','条已核验'],['pending','条待核'],['conflict','条冲突'],['queries','次检索'],['reused','份原文复用'],['modelCalls','次模型调用']];
     var gaps=pack.status==='ready'&&Array.isArray(s.gaps)?s.gaps.join('、'):'';
     if(s.failedQueries>0&&!(pack.progress||'').includes('项采集未完成'))details.push(['failedQueries','项采集未完成']);
@@ -170,6 +196,7 @@ var opsCityPacks=(function(){
       (pack.error?'<p class="pack-warning">'+esc(pack.error)+'</p>':pack.progress?'<p>'+esc(pack.progress)+'</p>':'')+
       (gaps&&!(pack.progress||'').includes(gaps)?'<p>暂无已核验事实的类别 · '+esc(gaps)+'</p>':'')+
       '<p>'+details.filter(function(pair){return Number.isFinite(s[pair[0]]);}).map(function(pair){return s[pair[0]]+' '+pair[1];}).join(' · ')+'</p>'+
+      (showUsage?researchUsage(pack.metrics):'')+
       '<small>更新于 '+esc(opsDate(pack.updatedAt||pack.createdAt))+duration+' · 已发布至 '+new Set(deliveries(pack).map(function(d){return d.key;})).size+' 个工作区</small></div>';
   }
   function list(){
@@ -230,7 +257,7 @@ var opsCityPacks=(function(){
     var body=page.filter==='report'?'<div class="pack-report">'+esc(pack.report||'暂无报告正文')+'</div>':
       facts.filter(function(f){return page.filter==='all'||verdict(f)===page.filter;}).map(fact).join('');
     return '<section class="ops-ui-card"><header class="ops-ui-card-head">'+button('返回列表','choose')+button('刷新进度','refresh')+'</header>'+
-      '<div class="pack-row">'+summary(pack)+(canRetry(pack)?button('重试','retry',pack.id,true):'')+'</div></section>'+
+      '<div class="pack-row">'+summary(pack,true)+(canRetry(pack)?button('重试','retry',pack.id,true):'')+'</div></section>'+
       (pack.status==='ready'?destination(pack):'')+
       '<section class="ops-ui-card"><div class="ops-ui-subnav" role="group" aria-label="核验状态">'+tabs+'</div>'+
       (body||'<p class="pack-empty">'+(ongoing(pack)?'正在整理材料，进度会自动更新。':'暂无符合条件的事实。')+'</p>')+'</section>';

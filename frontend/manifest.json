@@ -67,7 +67,7 @@
     ]
   },
   "ops.html": {
-    "sha256": "ea3121c248aceece345a7751f22d4c6270564bbd6591d372b36f481108d7486f",
+    "sha256": "aaadb8373b62a29db856b0d1778e1e08b17b74e791dcc390fa25b0e65cfad27a",
     "parts": [
       "frontend/ops/markup-01.html",
       "frontend/ops/style-01.css",

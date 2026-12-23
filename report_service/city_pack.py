@@ -7,7 +7,7 @@ import os
 import threading
 import time
 
-from . import city_collect, city_facts
+from . import city_collect, city_facts, city_gaps, city_usage
 from .city_pack_store import CityPackStore, PackError
 from .full_contract import canonical_url
 
@@ -46,25 +46,61 @@ def _schedule(info, data, tasks):
 def _collect(store, info, data, provider):
     start = data['cursor']
     tasks = data['tasks'][start:start + BATCH]
+    routed = 'initialTasks' in data
+    if routed:
+        # One deadline per tier. Never charge a supplementary model for a
+        # completed primary task or mix the Max budget into another tier.
+        for i, task in enumerate(tasks):
+            if task['tier'] != tasks[0]['tier']:
+                tasks = tasks[:i]
+                break
     prior = _previous(store, data)
     old = {row['id']:row for row in prior['documents'] + data['documents']}
     cache = {}
     for doc in store.restore(list(old.values())):
         for url in doc.get('urls', []) + [doc['url']]:
             cache[canonical_url(url)] = doc
+    if routed:
+        for source in (prior, data):
+            cache.update({('pdf', key): links for key, links in source.get('pdfIndex', {}).items()})
     result = city_collect.collect(tasks, provider, cache=cache, max_workers=BATCH)
     metrics = result['metrics']
+    if routed:
+        data.setdefault('pdfIndex', {}).update(metrics.pop('pdfIndex', {}))
     # Attempt counters survive a checkpoint rollback. Committed metrics below
     # describe logical tasks, so retries do not inflate the final hit rate.
     stats = info['stats']
     stats['queries'] += len(tasks)
     stats['failedAttempts'] = stats.get('failedAttempts', 0) + metrics['failed']
-    if data['attempts']:
+    if routed:
+        seen = {r['id'] for r in data['metrics'].get('searchReceipts', [])}
+        retried = sum(task['id'] in seen for task in tasks)
+        stats['retriedQueries'] = stats.get('retriedQueries', 0) + retried
+        receipts = metrics.pop('searchReceipts', [])
+        data['metrics'].setdefault('searchReceipts', []).extend(receipts)
+        if receipts and all(r.get('httpStatus') in (401, 403) for r in receipts):
+            # A rejected key cannot be repaired by spending the remaining
+            # queries. Retain this checkpoint for explicit retry after repair.
+            info.update(status='failed', progress='已保留检查点',
+                        error='联网检索授权失败，请核对该档位的密钥和访问权限后重试')
+            return
+        # Persist successful siblings now. Requeue only a timed-out initial
+        # discovery once, never a document timeout or a second paid supplement.
+        timed_out = {e['id'] for e in result['errors'] if e['code'] == 'timeout'}
+        retry = [dict(t, retry=True) for t in tasks
+                 if t['tier'] == 'high' and t['id'] in timed_out and not t.get('retry')]
+        if retry:
+            data['tasks'].extend(retry)
+            retry_ids = {t['id'] for t in retry}
+            result['errors'] = [e for e in result['errors'] if e['id'] not in retry_ids]
+            for field in ('tasks', 'queries', 'failed'):
+                metrics[field] -= len(retry)
+    elif data['attempts']:
         stats['retriedQueries'] = stats.get('retriedQueries', 0) + len(tasks)
     for key, n in metrics.items():
         if isinstance(n, (int, float)):
             data['metrics'][key] = data['metrics'].get(key, 0) + n
-    if not result['documents'] and any(
+    if not routed and not result['documents'] and any(
             e['code'] in ('configuration', 'search_failed', 'timeout') for e in result['errors']):
         raise PackError('未能取得原文，请检查检索服务后重试')
     data['errors'].extend(result['errors'])
@@ -80,7 +116,7 @@ def _collect(store, info, data, provider):
                          f" {data['cursor']}/{len(data['tasks'])}")
     if data['cursor'] < len(data['tasks']):
         return
-    if not data['documents']:
+    if not routed and not data['documents']:
         raise PackError('未找到可归档的公开原文，请稍后重试')
     present = {doc['id'] for doc in data['documents']}
     if not data['round']:
@@ -111,9 +147,11 @@ def _collect(store, info, data, provider):
     info.update(status='extracting', progress=f'提取城市和产业事实，剩余 {len(pending)} 份原文')
 
 
-def _complete(provider, system, prompt):
+def _complete(provider, system, prompt, receipt=None):
     messages = [{'role':'system', 'content':system}, {'role':'user', 'content':prompt}]
     answer = provider._chat(messages, max_tokens=getattr(provider, 'max_fact_tokens', 6000), json_mode=True)
+    if receipt is not None and isinstance(answer, dict):
+        receipt.update(city_usage.openai(answer))
     return provider._extract_text(answer)
 
 
@@ -121,19 +159,41 @@ def advance(store, info, data, provider):
     """One durable unit of work. Never hold a SQL or sync lock during retrieval."""
     province, city = info['province'], info['city']
     step = data['step']
+    if provider is None or (step != 'plan' and 'initialTasks' in data and (
+            not getattr(provider, 'tiered', False) or
+            data.get('researchProfile') != getattr(provider, 'research_profile', None))):
+        info.update(status='failed', progress='已保留检查点', error='请检查城市包模型配置并恢复原检索模式后重试')
+        return
 
     def complete(system, prompt):
         stats = info['stats']
         stats['modelCalls'] = stats.get('modelCalls', 0) + 1
         counter = 'reviewCalls' if step == 'review' else 'extractionCalls'
         stats[counter] = stats.get(counter, 0) + 1
-        return _complete(provider, system, prompt)
+        if 'initialTasks' not in data:
+            return _complete(provider, system, prompt)
+        receipt = dict(stage=step, tier='gpt', model=provider.model_name, effort='high', round=data['round'])
+        started = time.monotonic()
+        try:
+            answer = _complete(provider, system, prompt, receipt)
+            receipt['completed'] = True
+            return answer
+        finally:
+            receipt['elapsedMs'] = round((time.monotonic() - started) * 1000)
+            data['metrics'].setdefault('modelReceipts', []).append(receipt)
 
     if step == 'plan':
         data.update(round=0, processed=[], researchProfile=getattr(provider, 'research_profile', None))
         if data['researchProfile']:
             data['metrics']['researchProfile'] = data['researchProfile']
-        _schedule(info, data, city_collect.plan(province, city))
+        data.pop('initialTasks', None)
+        for field in ('coverage', 'initialCoverage', 'supplements'):
+            data['metrics'].pop(field, None)
+        initial = city_collect.plan(province, city)
+        if getattr(provider, 'tiered', False):
+            initial = [dict(t, number=i, tier='high') for i, t in enumerate(initial, 1)]
+            data['initialTasks'] = list(initial)
+        _schedule(info, data, initial)
     elif step == 'search':
         _collect(store, info, data, provider)
     elif step in ('extract', 'review') and data['queue']:
@@ -154,7 +214,16 @@ def advance(store, info, data, provider):
     elif step == 'extract':
         documents = store.restore(data['documents'])
         data['facts'] = city_facts.cross_check(data['facts'], documents)
-        tasks = city_facts.supplement(data['facts'], province, city) if data['round'] + 1 < MAX_ROUNDS else []
+        tasks = []
+        if 'initialTasks' in data:
+            initial = data['initialTasks']
+            coverage = city_gaps.assess(initial, documents, data['facts'], data['errors'])
+            data['metrics']['coverage'] = coverage
+            if data['round'] + 1 < MAX_ROUNDS:
+                tasks = city_gaps.supplement(initial, coverage)
+                data['metrics'].update(initialCoverage=coverage, supplements=tasks)
+        elif data['round'] + 1 < MAX_ROUNDS:
+            tasks = city_facts.supplement(data['facts'], province, city)
         if tasks:
             data['round'] += 1
             _schedule(info, data, tasks[:6])
@@ -199,9 +268,14 @@ def run_once(store, provider):
     try:
         advance(store, info, data, provider)
         data['attempts'] = 0
-        info['error'] = ''
+        if info['status'] != 'failed':
+            info['error'] = ''
     except Exception as error:
         logger.warning('city pack step failed %s %s', original['step'], type(error).__name__)
+        # Keep usage even when rolling extraction back to its last checkpoint.
+        for key in ('modelReceipts', 'searchReceipts'):
+            if key in data['metrics']:
+                original['metrics'][key] = data['metrics'][key]
         data = original
         data['attempts'] += 1
         if data['attempts'] >= 3 or (data['step'] == 'extract' and not data['queue']):
@@ -224,6 +298,8 @@ def run_once(store, provider):
     if original.get('round'):
         supplement = data['metrics'].setdefault('supplementStageMs', {})
         supplement[stage] = supplement.get(stage, 0) + elapsed
+    if 'initialTasks' in data:
+        data['metrics']['cost'] = city_usage.totals(data['metrics'])
     store.save(token, info, data, delay)
     return True
 
@@ -239,8 +315,13 @@ def start_worker(store, env):
             try:
                 if packs is None:
                     packs = CityPackStore(store)
-                    live = city_provider(env)
-                if live.enabled and run_once(packs, live):
+                    try:
+                        live = city_provider(env)
+                    except ValueError:
+                        # Surface invalid configuration on the affected pack,
+                        # without disabling other report jobs on the same host.
+                        live = None
+                if (live is None or live.enabled) and run_once(packs, live):
                     continue
             except Exception as error:
                 packs = None

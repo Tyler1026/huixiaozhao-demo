@@ -540,6 +540,61 @@ test('city packs need only province and city, poll progress and retry the latest
   assert.equal(h.requests.length,4);assert.equal(city.value,' 湖州市 ');
 });
 
+test('repaired credentials clear current warning and retain previous attempt count',async()=>{
+  const h=await cityPackScreen(),pack=packInfo({metrics:{searchReceipts:[
+    {id:'a',tier:'high',httpStatus:401},{id:'a',tier:'high',documents:['approved']},
+  ]}});
+  h.replies.push({packs:[pack],workspaces:[]},{pack});await h.api.open(true);
+  await h.api.choose(pack.id);
+  assert.match(h.api.view(),/DeepSeek High 2 次（取得原文 1，失败 1）/);
+  assert.doesNotMatch(h.api.view(),/配置异常/);
+});
+
+test('city pack detail counts attempts by tier without exposing receipt contents',async()=>{
+  const h=await cityPackScreen(),pack=packInfo({metrics:{
+    searchReceipts:[
+      {tier:'high',number:1,error:'timeout',documents:[]},
+      {tier:'high',number:1,documents:['private-id','second-id'],candidateIds:['first'],query:'private-query'},
+      {tier:'high',number:2,candidateIds:['private-candidate'],documents:[],error:'fetch_timeout'},
+      {tier:'max',httpStatus:401,error:'private-error'},
+      {tier:'gpt',httpStatus:403,error:'private-error'},
+      {tier:'gpt',documents:['private-id'],model:'private-model'},
+      {tier:'<script>private</script>',httpStatus:401},null
+    ],
+    modelReceipts:[{tier:'gpt',stage:'review'}],cost:{estimatedCNY:12.3456,unmetered:2}
+  }});
+  h.replies.push({packs:[pack],workspaces:[]},{pack});
+  await h.api.open(true);
+  assert.doesNotMatch(h.api.view(),/DeepSeek|联网检索|估算费用/);
+  await h.api.choose(pack.id);
+  const html=h.api.view();
+  assert.match(html,/DeepSeek High 3 次（取得原文 1，仅有链接 1，失败 1）/);
+  assert.match(html,/DeepSeek Max 1 次（取得原文 0，失败 1）/);
+  assert.match(html,/GPT 2 次（取得原文 1，失败 1）/);
+  assert.match(html,/DeepSeek Max、GPT 配置异常/);
+  assert.match(html,/估算费用 ¥12\.35 · 未计量 2 次/);
+  assert.doesNotMatch(html,/private|<script>|401|403|second-id|fetch_timeout/);
+});
+
+test('old packs and malformed metrics do not invent a three-tier run or disclose arbitrary cost fields',async()=>{
+  const h=await cityPackScreen(),pack=packInfo();
+  h.replies.push({packs:[pack],workspaces:[]},{pack});
+  await h.api.open(true);await h.api.choose(pack.id);
+  const before=h.api.view();
+  assert.doesNotMatch(before,/联网检索|估算费用|未计量/);
+  for(const searchReceipts of [[],{},[null,{tier:'other'}]]){
+    h.replies.push({pack:packInfo({metrics:{searchReceipts,cost:{estimatedCNY:0,unmetered:0}}})});
+    await h.api.refresh();assert.equal(h.api.view(),before);
+  }
+  const searchReceipts=[{tier:'high',documents:['ok']}];
+  for(const cost of [null,{estimatedCNY:'<img>',unmetered:0},{estimatedCNY:-2,unmetered:1},
+      {estimatedCNY:1,unmetered:1.2},{estimatedCNY:3}]){
+    h.replies.push({pack:packInfo({metrics:{searchReceipts,cost}})});await h.api.refresh();
+    assert.match(h.api.view(),/DeepSeek Max 0 次/);
+    assert.doesNotMatch(h.api.view(),/估算费用|未计量|<img>|配置异常/);
+  }
+});
+
 test('city pack detail distinguishes name-only and truncated sources, separates verdicts, and escapes all evidence',async()=>{
   const h=await cityPackScreen(),pack=packInfo({report:'研究正文\n<iframe>',facts:[
     {subject:'甲',predicate:'营业额',value:'1万元',status:'verified',kind:'stat',location_basis:'name_only',location:'湖州市',
