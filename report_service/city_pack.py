@@ -86,7 +86,10 @@ def _collect(store, info, data, provider):
     if not data['round']:
         # Never promote a pending item, or lose a negative finding because
         # the same original also supports an unrelated verified fact.
-        safe = present - {ref['doc_id'] for f in prior['facts'] if f['status'] == 'conflict'
+        # Body caching is independent of the reviewer version. Never reuse
+        # older approvals when the model or the evidence rules change.
+        same_profile = prior.get('researchProfile') == data.get('researchProfile')
+        safe = (present if same_profile else set()) - {ref['doc_id'] for f in prior['facts'] if f['status'] == 'conflict'
                           for ref in f['evidence']}
         # Re-evaluate the entire group when one of several supporting
         # documents has changed, disappeared or is disputed.
@@ -110,7 +113,7 @@ def _collect(store, info, data, provider):
 
 def _complete(provider, system, prompt):
     messages = [{'role':'system', 'content':system}, {'role':'user', 'content':prompt}]
-    answer = provider._chat(messages, max_tokens=6000, json_mode=True)
+    answer = provider._chat(messages, max_tokens=getattr(provider, 'max_fact_tokens', 6000), json_mode=True)
     return provider._extract_text(answer)
 
 
@@ -120,11 +123,16 @@ def advance(store, info, data, provider):
     step = data['step']
 
     def complete(system, prompt):
-        info['stats']['modelCalls'] = info['stats'].get('modelCalls', 0) + 1
+        stats = info['stats']
+        stats['modelCalls'] = stats.get('modelCalls', 0) + 1
+        counter = 'reviewCalls' if step == 'review' else 'extractionCalls'
+        stats[counter] = stats.get(counter, 0) + 1
         return _complete(provider, system, prompt)
 
     if step == 'plan':
-        data.update(round=0, processed=[])
+        data.update(round=0, processed=[], researchProfile=getattr(provider, 'research_profile', None))
+        if data['researchProfile']:
+            data['metrics']['researchProfile'] = data['researchProfile']
         _schedule(info, data, city_collect.plan(province, city))
     elif step == 'search':
         _collect(store, info, data, provider)
@@ -134,7 +142,7 @@ def advance(store, info, data, provider):
         if step == 'extract':
             data['candidates'] = city_facts.extract(docs, province, city, complete)
             data['step'] = 'review'
-            info.update(status='reviewing', progress=f"独立核验本批 {len(data['candidates'])} 条候选事实")
+            info.update(status='reviewing', progress=f"校验本批 {len(data['candidates'])} 条候选事实及原文")
         else:
             fresh = city_facts.review(data['candidates'], docs, province, city, complete) if data['candidates'] else []
             data['facts'] = city_facts.merge_facts(data['facts'] + fresh)
@@ -222,7 +230,7 @@ def run_once(store, provider):
 
 def start_worker(store, env):
     """Separate polling keeps legacy reports and monthly schedules responsive."""
-    from .providers import OpenAIResearchProvider
+    from .city_model import city_provider
     parent = os.getppid()
 
     def poll():
@@ -231,7 +239,7 @@ def start_worker(store, env):
             try:
                 if packs is None:
                     packs = CityPackStore(store)
-                    live = OpenAIResearchProvider.from_env(env)
+                    live = city_provider(env)
                 if live.enabled and run_once(packs, live):
                     continue
             except Exception as error:

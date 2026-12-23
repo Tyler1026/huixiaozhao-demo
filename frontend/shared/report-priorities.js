@@ -1,6 +1,9 @@
 /* Project the server-reviewed priorities belonging to this exact saved report.
  * This is a display adapter, not another recommendation or scoring pipeline. */
-function reportOpportunityInfo(type){
+function reportOpportunityInfo(type,basisType){
+  if(type==='planned_development'&&basisType==='public_direction'){
+    return {label:'公开招引方向',boundary:'政府公开文件提及的招引对象，仍需核实当前安排和园区承接条件。不能据此认定采购需求或投资意愿。'};
+  }
   var kinds={
     constraint:{label:'约束补链',boundary:'基于原文披露的实际需求或约束，提交时仍需明确具体诉求和适用条件。'},
     planned_development:{label:'规划培育',boundary:'依据正式规划形成的培育机会，不表示本地存在现实供给缺口。'},
@@ -35,7 +38,7 @@ function reportAnalyticalPriorities(state, topic){
   analysis.priorities.forEach(function(row){
     if(!row||row.state!=='reviewed_inference'||!Object.prototype.hasOwnProperty.call(scopes,row.scope))return;
     var opportunity=row.opportunity_type==null?'constraint':row.opportunity_type;
-    var kind=reportOpportunityInfo(opportunity);if(!kind)return;
+    var kind=reportOpportunityInfo(opportunity,row.basis_type);if(!kind)return;
     if(['focus','comparison','reason','action'].some(function(key){return typeof row[key]!=='string'||!row[key].trim();}))return;
     var focus=row.focus.trim();if(seen[focus]||!Array.isArray(row.evidence_ids)||!row.evidence_ids.length)return;
     var ids=[],valid=true;
@@ -44,8 +47,15 @@ function reportAnalyticalPriorities(state, topic){
       else if(ids.indexOf(id)<0)ids.push(id);
     });
     if(!valid||!ids.length)return;
+    var publicContext=[];
+    ids.forEach(function(id){
+      var ref=row.public_references&&row.public_references[id];
+      if(!ref||ref.focus!==focus||typeof ref.issuer!=='string'||!ref.section||typeof ref.section.quote!=='string')return;
+      var text=ref.issuer+' · '+ref.section.quote.trim().replace(/\s+/g,' ');
+      if(publicContext.indexOf(text)<0)publicContext.push(text);
+    });
     seen[focus]=true;
-    out.push({focus:focus,scope:row.scope,scopeLabel:scopes[row.scope],opportunity_type:opportunity,opportunityLabel:kind.label,opportunityBoundary:kind.boundary,comparison:row.comparison,reason:row.reason,action:row.action,
+    out.push({focus:focus,scope:row.scope,scopeLabel:scopes[row.scope],opportunity_type:opportunity,basis_type:row.basis_type,opportunityLabel:kind.label,opportunityBoundary:kind.boundary,publicContext:publicContext.join(' / '),comparison:row.comparison,reason:row.reason,action:row.action,
       evidence_ids:ids,sources:ids.map(function(id){return Object.assign({},sourceMap[id]);}),state:row.state,
       missing:Array.isArray(row.missing)?row.missing.filter(function(item){return typeof item==='string'&&item.trim();}):[]});
   });

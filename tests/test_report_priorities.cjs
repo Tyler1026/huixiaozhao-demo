@@ -87,3 +87,18 @@ test('legacy current-topic text is accepted only without a topic entry and with 
   delete state.aiReportByTopic.方向甲;state.text='不同原文';assert.equal(read(state).length,0);
   state.text='报告正文';state.topic='方向乙';assert.equal(read(state).length,0);
 });
+
+test('a public invitation keeps its own basis and anonymous tasks never become cards',()=>{
+  const state=fixture(),analysis=state.researchByTopic.方向甲.analysis;
+  const row=analysis.priorities[0];
+  Object.assign(row,{opportunity_type:'planned_development',basis_type:'public_direction'});
+  row.public_references={[row.evidence_ids[0]]:{focus:row.focus.trim(),issuer:'市科技局',section:{quote:'  二、下一步工作举措'}}};
+  analysis.technical_listings=[{...row,focus:'匿名项目',status:'pending_verification'}];
+  const cards=read(state);
+  assert.equal(cards[0].opportunityLabel,'公开招引方向');
+  assert.equal(cards[0].basis_type,'public_direction');
+  assert.equal(cards[0].publicContext,'市科技局 · 二、下一步工作举措');
+  assert.match(cards[0].opportunityBoundary,/核实/);
+  assert.doesNotMatch(cards[0].opportunityBoundary,/依据正式规划/);
+  assert.ok(!cards.some(card=>card.focus==='匿名项目'));
+});

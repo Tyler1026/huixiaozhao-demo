@@ -361,7 +361,10 @@ def funnel_demand_anchors(context):
         if not report and rs.get('topic') == topic:
             report = rs.get('text')
         if isinstance(report, str):
-            for index, line in enumerate(report.split('\n')):
+            # A legacy report may predate explicit demand selection. Its
+            # anonymous listing appendix is never a reviewed demand anchor.
+            main = report.split('\n## 待核实技术线索\n', 1)[0]
+            for index, line in enumerate(main.split('\n')):
                 quote = line.strip()
                 if 12 <= len(quote) <= 3500:
                     anchors.append({'id': 'report:'+str(index), 'kind': 'report', 'quote': quote})

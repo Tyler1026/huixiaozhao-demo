@@ -91,11 +91,12 @@ def fetch_government_originals(urls, *, limit=2):
 class OpenAIAuxiliarySearch:
     def __init__(self,key,model):
         self.key,self.model=key,model
+        self.effort, self.max_tools, self.output_budget, self.timeout = "low", 2, 1500, 35
 
     def discover(self,query,request,*,max_sources=4,company_mode=False):
-        payload={'model':self.model,'store':False,'max_output_tokens':1500,
-                 'reasoning':{'effort':'low'},'tools':[{'type':'web_search'}],
-                 'tool_choice':'required','max_tool_calls':2,
+        payload={'model':self.model,'store':False,'max_output_tokens':self.output_budget,
+                 'reasoning':{'effort':self.effort},'tools':[{'type':'web_search'}],
+                 'tool_choice':'required','max_tool_calls':self.max_tools,
                  'include':['web_search_call.action.sources'],
                  'input':'仅检索以下公开主题的政府、企业官网及原始研究来源，优先补充不同出处。'+
                          '优先与主题地区、行业直接相关的最新有效原文；不要用指标定义、通用栏目或其他地区资料凑数。'+
@@ -110,7 +111,7 @@ class OpenAIAuxiliarySearch:
         req=urllib.request.Request('https://api.openai.com/v1/responses',
             data=json.dumps(payload).encode(),method='POST',headers={
                 'Authorization':'Bearer '+self.key,'Content-Type':'application/json'})
-        status,body,final=request(req,timeout=70 if company_mode else 35)
+        status,body,final=request(req,timeout=70 if company_mode else self.timeout)
         if status!=200:
             from .providers import ProviderError
             label = str(status) if type(status) is int and 100 <= status <= 599 else 'invalid status'

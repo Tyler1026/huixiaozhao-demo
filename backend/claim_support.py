@@ -20,7 +20,7 @@ _SPLIT = re.compile(r'[。;!?]|(?<!\d),|,(?!\d)|但是|然而|但(?=其|该|已|
 _VALUE = re.compile(r'(?<![\d.])\d+(?:,\d{3})*(?:\.\d+)?(?:亿|万)?(?:美元|元|吨|亩|平方米|片|套|条|台|家|个|座|件|英寸|%|GW[hH]?|MW[hH]?)')
 _METRIC = re.compile(r'固定资产投资|固投|总投资|合同(?:总价|金额)|实投|投资额|产值|年产量?|产能|产量|采购量|交付量|需求量|销售额|营收|营业收入')
 _PLAN = re.compile(r'拟(?:建|投|签|于|在|达|开|提供)|计划|规划|预计|力争|有望|将(?:于|在|实现|建成|投|签)|目标|设计(?:规模|产能)|全部建成后|建成后|约定|承诺|意向书|将要|将于|即将|筹备|争取|预期')
-_DENIED = re.compile(r'尚未|并未|并非|没有|未能|未曾|未予|未签|未投|未建|未开|未达|未交|未提交|未填报|尚无|不具备|无法|未披露|不生产|未生产|不负责|未确认|不代表|未获|未量产|未供货|未入驻|未批准|未通过|不再|撤回|取消|终止')
+_DENIED = re.compile(r'尚未|并未|并非|没有|未能|未曾|未予|未签|未投|未建|未开|未达|未交|未提交|未填报|尚无|不具备|无法|未披露|不生产|未生产|不负责|未确认|不代表|未获|未量产|未供货|未入驻|未批准|未通过|未取得|未提供|未给出|不再|撤回|取消|终止')
 _BOUNDARY = re.compile(r'而非|不代表|不等于|不意味着|不构成|不据此|不足以|无法(?:确认|证明|认定|判断)|'
                        r'不能(?:由|将|把|认定|视为|确认|断言|证明|判断|说明)|不得(?:由|认定|推断)|'
                        r'尚无.{0,6}证据|未见.{0,6}(?:证据|材料)|能否|是否|有无|若经|如经')
@@ -62,24 +62,94 @@ _GENERIC = {'该', '本', '其', '当地', '本地', '上述', '企业', '项目
             '该公司', '公司', '相关', '原有', '现有', '已有', '同类', '生产', '该市', '全市', '原材料'}
 
 
-def _events(clause):
+# Describing the contents of a dossier is different from denying a milestone.
+# A closed list keeps modifiers like “已量产的企业” out of the exception.
+_RECORD = r'(?:证据|证明|材料|资料|记录|文件|凭证|报告|数据)'
+_ITEM = (r'(?:(?:企业|客户|产品|车企|试点|项目|测试)?'
+         r'(?:产品|样件|样品|送样|测试|验证|认证|定点|场景|签约|投产|量产|批量生产|交付|供货|采购需求|订单|'
+         r'供应主体|供应能力|牌号|生产阶段|认证阶段|供需缺口|供应缺口))')
+_ITEMS = rf'{_ITEM}(?:[、和或及]{_ITEM})*'
+_MISSING = re.compile(r'(?P<source>(?:本轮|本次|当前|现有|公开)?(?:证据|材料|资料|报告|原文))?'
+                      r'(?:(?:暂|尚)?未(?:提供|给出|披露)|没有提供)')
+_MISSING_LIST = re.compile(rf'(?:(?P<product>[\u3400-\u9fffA-Za-z]{{0,20}})供应商[、和或及])?'
+                           rf'{_ITEMS}(?:的?(?P<record>{_RECORD}))?')
+_FILE_LIST = (r'(?:园区|项目|建设|企业|客户|产品|工艺|技术|规划|工程|环评|准入|入驻|备案|认证|验证){1,3}'
+              r'(?:批复|清单|文件|记录|材料|证明|报告|资料)')
+_COLLECTION = rf'取得(?:{_ITEMS}的?{_RECORD}|{_FILE_LIST}(?:[、或及和]{_FILE_LIST})*)'
+_CONDITION = re.compile(rf'(?P<pending>待|若|需|须)?{_COLLECTION}(?:之|以)?后')
+
+
+def missing_records(clause, city):
+    match = _MISSING.match(clause)
+    if not match:
+        return False
+    body = clause[match.end():]
+    for location in (city, re.sub(r'[省市区县]$', '', city or ''), '本地', '当地', '本市', '该市'):
+        if location and body.startswith(location):
+            body = body[len(location):].removeprefix('本地')
+            break
+    items = _MISSING_LIST.fullmatch(re.sub(r'^(?:该?(?:企业|公司|项目))?已[有经]?', '', body))
+    if not items or not (match['source'] or items['record']):
+        return False
+    product = items['product'] or ''
+    return not (_ACTUAL.search(product) or _DENIED.search(product)
+                or re.search(r'但|却|仍|且|并|尚|确认|实现|属于|存在|具备', product)
+                or any(pattern.search(product) for pattern in _EVENTS.values()))
+
+
+def _without_record_condition(clause, following):
+    # Only remove the collection step. A later instruction may itself assume
+    # a customer, order or production stage that still needs original evidence.
+    match = _CONDITION.match(clause)
+    if match:
+        tail = clause[match.end():]
+        if (not tail and match['pending']) or (tail or following).startswith(('再', '方可', '才能')):
+            return tail
+    return clause
+
+
+def unconfirmed_list(clause):
+    # Scope ends at punctuation or a change of predicate. Do not remove just
+    # the word '已', and never use an uncertainty statement as event evidence.
+    match = re.fullmatch(r'(?:但|仍|尚)?(?:不能|无法|不足以)据此(?:确认|认定|证明|断言)'
+                         r'([\u3400-\u9fffA-Za-z、]{2,70})', clause)
+    return bool(match and not re.search(
+        r'但|却|仍|另|而|实际|目前|现已|已经确认|经核实|经查|确实|同时|并|且|因|根据|后|所以|因此|'
+        r'不|否认|没有|未|已知|对接|拜访|请|的企业|的公司|的项目|[甲乙丙丁]方', match[1]))
+
+
+def _events(clause, *, evidence=False):
+    if unconfirmed_list(clause):
+        return set()
     result = set()
     for key, expression in _EVENTS.items():
-        match = expression.search(clause)
-        if not match or _BOUNDARY.search(clause[:match.start()]):
-            continue
-        if (re.search(r'核实|核查|核对|查明|了解|询问|待核', clause[:match.start()])
-                and not re.search(r'已|正式|完成|实现|成功|现有', clause[:match.end()])):
-            continue
-        # An open-ended request for a date, condition, or record asserts no event.
-        if key in _MILESTONES:
-            if (re.match(r'(?:时间|日期|数量|规模|进度|条件|情况|记录|计划)', clause[match.end():])
-                    and not re.search(r'已|完成|实现|正式', clause[:match.start()])):
+        for index, match in enumerate(expression.finditer(clause)):
+            # Additional checks can flag an embedded claim, but must never
+            # promote a later mention in the excerpt into supporting evidence.
+            if evidence and index:
+                break
+            # In “确认是否有…采购需求” the query is inside the event
+            # pattern itself. Only excuse a question about named items.
+            if (key == 'orders' and match[0].startswith('确认是否')
+                    and re.fullmatch(rf'确认是否有(?:明确)?{_ITEMS}', clause[match.start():])):
                 continue
-            if not _ACTUAL.search(clause[:match.end()]) and not re.search(
-                    r'(?:投产|建成|投运|签约|提交|交付|量产)(?:了|并|的企业|的项目|$)', clause):
+            prefix = clause[:match.start()]
+            if _BOUNDARY.search(re.split(r'但|却|并且|同时', prefix)[-1]):
                 continue
-        result.add(key)
+            if (re.search(r'核实|核查|核对|查明|了解|询问|待核', prefix)
+                    and not re.search(r'已|正式|完成|实现|成功|现有', clause[:match.end()])):
+                continue
+            # A request for records does not excuse a second, asserted milestone.
+            if key in _MILESTONES:
+                if (re.match(r'(?:时间|日期|数量|规模|进度|条件|情况|记录|计划)', clause[match.end():])
+                        and not re.search(r'已|完成|实现|正式', prefix)):
+                    continue
+                if not _ACTUAL.search(clause[:match.end()]) and not re.search(
+                        r'(?:投产|建成|投运|签约|提交|交付|量产)(?:了|并|的企业|的项目|$)', clause):
+                    if evidence or not clause[match.end():].startswith(('企业', '项目')):
+                        continue
+            result.add(key)
+            break
     if result & {'factory', 'stable_supply'}:
         result.discard('delivery')
     return result
@@ -151,7 +221,8 @@ def _evidence_clauses(sources):
 def _supports(claim, events, amounts, anchors, excerpt, source):
     if not all(anchor in excerpt for anchor in anchors):
         return False
-    if _DENIED.search(excerpt) or _BOUNDARY.search(excerpt):
+    if (_DENIED.search(excerpt) or _BOUNDARY.search(excerpt) or unconfirmed_list(excerpt)
+            or re.search(_COLLECTION, excerpt)):
         return False
     if _PLAN.search(excerpt) and not _PLAN.search(claim):
         return False
@@ -165,7 +236,7 @@ def _supports(claim, events, amounts, anchors, excerpt, source):
         return False
     # A planned project can be identified as such without asserting completion.
     if events & _MILESTONES and (not _PLAN.search(claim) or re.search(r'已(?:经)?(?:正式|全部|全面)?(?:投产|量产|签约|提交|交付|建成)', claim)):
-        if _NOT_OCCURRED.search(excerpt) or not (events & _MILESTONES) <= _events(excerpt):
+        if _NOT_OCCURRED.search(excerpt) or not (events & _MILESTONES) <= _events(excerpt, evidence=True):
             return False
     if any(not _EVENTS[key].search(excerpt) for key in events):
         return False
@@ -198,9 +269,12 @@ def premise_error(text, sources, *, city=''):
     if not isinstance(text, str):
         return 'invalid_premise'
     evidence = None
-    for claim in _SPLIT.split(_dense(text)):
-        if not claim:
+    clauses = _SPLIT.split(_dense(text))
+    for index, claim in enumerate(clauses):
+        if not claim or missing_records(claim, city):
             continue
+        following = clauses[index + 1] if index + 1 < len(clauses) else ''
+        claim = _without_record_condition(claim, following)
         events = _events(claim)
         amounts = _amounts(claim)
         if not events and not amounts:

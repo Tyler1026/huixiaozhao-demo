@@ -7,7 +7,9 @@ import zipfile
 from urllib.parse import urlsplit
 
 from .source_article import source_publication_date
+from .city_fact_passages import evidence_id, keep_groups, report_passages
 from .topic_reports import TopicReportError
+from .technical_listings import technical_listings
 from .topic_research import overlaps_excluded, select_source_paragraphs
 from report_service.providers import validate_https_url
 from report_service.full_contract import canonical_url, classify_source_type
@@ -76,6 +78,11 @@ def _verified_quotes(document):
                 or not all(type(offset) is int for offset in span)
                 or not 0 <= span[0] < span[1] <= len(text) for span in ranges):
             raise invalid
+        conflicts = row.get('conflictRanges', [])
+        if (not isinstance(conflicts, list) or any(
+                not isinstance(span, list) or not all(type(n) is int for n in span)
+                or span not in ranges for span in conflicts)):
+            raise invalid
         texts[key] = text
     for fact in facts:
         if (not isinstance(fact, dict) or fact.get('status') != 'verified'
@@ -131,6 +138,15 @@ def package_research(document, city, topic, request_id, *, mode='draft', allow_s
                                  'retrieval':'archive', 'network_requested':False}}
     modern = document.get('version') == CITY_PACK
     preferred = _verified_quotes(document) if modern else {}
+    report_facts = {}
+    if modern and mode in ('draft', 'full'):
+        for fact in document['facts']:
+            keys = {ref['doc_id'] for ref in fact['evidence']}
+            if len(keys) == 1:
+                report_facts.setdefault(keys.pop(), []).append(fact)
+    if modern and mode == 'full':
+        # A listing records what was posted, never a fact or a source for a suggestion.
+        result['technical_listings'] = technical_listings(document, city, topic)
     if modern:
         result['_city_excluded_ranges'] = {
             row['id']: row['excludedRanges'] for row in document['stages']['public_originals']['evidence']
@@ -159,6 +175,9 @@ def package_research(document, city, topic, request_id, *, mode='draft', allow_s
             options = dict(preferred_quotes=quotes, excluded_ranges=row.get('excludedRanges', []),
                            source_title=row.get('title', '')) if modern else {}
             paragraphs = select_source_paragraphs(text, topic, limit=4, mode=mode, **options)
+            if report_facts and row['id'] in report_facts:
+                paragraphs = report_passages(row, report_facts[row['id']], document.get('province'),
+                                             city, topic, paragraphs, limit=4)
             if not paragraphs:
                 continue
             sid = 'source_'+hashlib.sha256((canonical_url(url)+'\0'+text).encode()).hexdigest()[:20]
@@ -187,15 +206,19 @@ def package_research(document, city, topic, request_id, *, mode='draft', allow_s
                     if quote not in text:
                         continue
                     paragraph['city_fact_match'] = any(q in quote for q in quotes)
-                eid = 'tr_'+hashlib.sha256((url+'\0'+quote).encode()).hexdigest()[:20]
+                eid = evidence_id(url, quote)
                 result['evidence'].append(dict(meta, **paragraph, id=eid, source_id=sid, excerpt=quote))
             seen.add(url)
     # Rank the complete package before applying the budget. Early economy
     # chapters must not crowd out the actual supply-chain research later on.
     result['evidence'].sort(key=lambda row: (
+        not row.get('city_record'),
         row['source_type'] not in ('government','disclosure','company','research'),
         not row.get('city_fact_match'), -row.get('relevance_score',0), row['id']))
-    result['evidence'] = result['evidence'][:96 if mode == 'chain' else 48]
+    if report_facts:
+        result['evidence'] = keep_groups(result['evidence'], 48)
+    else:
+        result['evidence'] = result['evidence'][:96 if mode == 'chain' else 48]
     used={row['source_id'] for row in result['evidence']}
     result['sources']={sid:row for sid,row in result['sources'].items() if sid in used}
     if not result['evidence']:
